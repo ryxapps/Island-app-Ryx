@@ -57,306 +57,21 @@ class NotificationMediaReader(private val context: Context) {
         return listOfNotNull(readBigPicture(key, extras, shadeText, packageName, notification.`when`, allowFallbacks))
     }
 
-    /** Reads only explicit image payloads for history; it never substitutes app or sender icons. */
-    fun readHistoryImage(
-        key: String,
-        notification: Notification,
-        shadeText: String,
-        packageName: String,
-        notificationUserId: Int = android.os.Process.myUid() / 100_000,
-        notificationPostedAtMs: Long = notification.`when`
-    ): HistoryImageReadResult {
-        val isWhatsApp = packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b"
-        val extras = notification.extras
-            ?: return HistoryImageReadResult(null, "no_image_attachment_metadata")
-        val messageBundles = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }
-            .getOrNull()?.filterIsInstance<Bundle>().orEmpty().takeLast(MAX_MESSAGES_LOOKED_AT)
-        val hasMessageImageUri = messageBundles.any { bundle ->
-            val mime = runCatching { bundle.getString(MESSAGE_TYPE) }.getOrNull()
-            messageUri(bundle) != null && (mime == null || mime.startsWith("image/", ignoreCase = true))
-        }
-        val candidates = imageUriCandidates(notification, packageName, notificationPostedAtMs)
-        val hasCurrentMessageImage = candidates.any { it.isMessageAttachment }
-        val hasCurrentBigPicture = candidates.any { !it.isMessageAttachment }
-
-        // WhatsApp keeps older messages in EXTRA_MESSAGES. If their image URI is all Android gave
-        // us, do not let it masquerade as the image for this new notification.
-        if (isWhatsApp && hasMessageImageUri && !hasCurrentMessageImage) {
-            return HistoryImageReadResult(null, "stale_or_ambiguous_image_message")
-        }
-
-        var failureReason = "image_uri_unreadable"
-        if (candidates.isEmpty()) {
-            val hasPicturePayload = extras.containsKey(Notification.EXTRA_PICTURE) ||
-                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && extras.containsKey(Notification.EXTRA_PICTURE_ICON))
-            failureReason = if (hasPicturePayload) "explicit_picture_unreadable" else "no_image_attachment_metadata"
-            if (!isWhatsApp) {
-                return HistoryImageReadResult(media = null, reason = failureReason)
-            }
-        }
-
-        if (!ShizukuManager.hasPermission()) {
-            val reason = if (ShizukuManager.isInstalled(context)) {
-                "uri_access_shizuku_permission_missing"
-            } else {
-                "uri_access_shizuku_not_installed"
-            }
-            return HistoryImageReadResult(media = null, reason = reason)
-        }
-
-        for (candidate in candidates) {
-            val direct = loadUri(candidate.uri, candidate.mimeType, shadeText, candidate.isSticker)
-            if (direct != null && direct.kind == NotificationMediaKind.IMAGE) {
-                return HistoryImageReadResult(direct, reason = null)
-            }
-            val attempt = loadHistoryImageViaShell(candidate, shadeText, notificationUserId)
-            val loaded = attempt.media
-            if (loaded != null && loaded.kind == NotificationMediaKind.IMAGE) {
-                return HistoryImageReadResult(loaded, reason = null)
-            }
-            failureReason = attempt.reason
-        }
-
-        // An inline BigPicture bitmap is an explicit payload too; it has no URI candidate to read.
-        if (candidates.none { it.isMessageAttachment } && !hasCurrentBigPicture) {
-            val bigPicture = readBigPicture(
-                "$key|history|$notificationPostedAtMs",
-                extras,
-                shadeText,
-                packageName,
-                notification.`when`,
-                allowFallbacks = false
-            )
-            if (bigPicture?.kind == NotificationMediaKind.IMAGE) {
-                return HistoryImageReadResult(bigPicture, reason = null)
-            }
-        }
-
-        if (isWhatsApp && !hasCurrentBigPicture && (hasCurrentMessageImage || !hasMessageImageUri)) {
-            val sticker = candidates.any { it.isSticker }
-            val directory = whatsappImageDirectory(packageName, notificationUserId, sticker)
-            val referenceTime = candidates.lastOrNull { it.isMessageAttachment }?.messageTimeMs
-                ?: notificationPostedAtMs
-            val folderAttempt = loadWhatsAppHistoryImageFromFolder(directory, referenceTime, sticker)
-            if (folderAttempt.media != null) return folderAttempt
-            failureReason = folderAttempt.reason ?: failureReason
-        }
-        return HistoryImageReadResult(media = null, reason = failureReason)
-    }
-
-    private fun whatsappImageDirectory(packageName: String, userId: Int, sticker: Boolean): String {
-        val whatsappRoot = if (packageName == "com.whatsapp.w4b") "WhatsApp Business" else "WhatsApp"
-        val folder = when {
-            sticker && packageName == "com.whatsapp.w4b" -> "WhatsApp Business Stickers"
-            sticker -> "WhatsApp Stickers"
-            packageName == "com.whatsapp.w4b" -> "WhatsApp Business Images"
-            else -> "WhatsApp Images"
-        }
-        return "/storage/emulated/${userId.coerceAtLeast(0)}/Android/media/$packageName/$whatsappRoot/Media/$folder"
-    }
-
-    private fun loadWhatsAppHistoryImageFromFolder(
-        directory: String,
-        postedAtMs: Long,
-        sticker: Boolean
-    ): HistoryImageReadResult {
-        val ageMinutes = ((System.currentTimeMillis() - postedAtMs) / 60_000L).coerceIn(0L, 120L) + 3L
-        val listingCommand = "find ${shellQuote(directory)} -type f -mmin -$ageMinutes -size +0 " +
-            "-exec stat -c '%Y|%X|%Z|%n' {} + 2>/dev/null"
-        val listing = ShizukuManager.runShellForBytes(listingCommand, 256 * 1024)?.toString(Charsets.UTF_8).orEmpty()
-        val candidate = PictureFolderPick.pickWhatsAppImage(listing, directory, postedAtMs, sticker)
-            ?: return HistoryImageReadResult(null, "whatsapp_media_not_downloaded")
-        val bytes = ShizukuManager.runShellForBytes("cat ${shellQuote(candidate.path)}", MAX_BYTES)
-            ?.takeIf { it.isNotEmpty() }
-            ?: return HistoryImageReadResult(null, "whatsapp_media_file_unreadable")
-        val media = decode(bytes, sticker)
-            ?: return HistoryImageReadResult(null, "whatsapp_media_file_not_decodable")
-        return HistoryImageReadResult(media, reason = null)
-    }
-
-    private fun loadHistoryImageViaShell(
-        candidate: ImageUriCandidate,
-        shadeText: String,
-        androidUserId: Int
-    ): ShellImageReadResult {
-        val command = when (candidate.uri.scheme) {
-            "content" -> buildContentUriReadCommand(candidate.uri.toString(), androidUserId)
-            "file" -> candidate.uri.path?.let { "cat ${shellQuote(it)}" }
-            else -> null
-        } ?: return ShellImageReadResult(null, "unsupported_image_uri_scheme")
-
-        // Merge stderr only for classification; never persist or print the provider's error text or URI.
-        val bytes = ShizukuManager.runShellForBytes("$command 2>&1", MAX_BYTES)
-            ?: return ShellImageReadResult(null, "shizuku_shell_unavailable_or_image_too_large")
-        if (bytes.isEmpty()) return ShellImageReadResult(null, "image_uri_returned_no_data")
-
-        val sticker = candidate.isSticker || shadeText.contains("sticker", ignoreCase = true) ||
-            candidate.mimeType == "image/webp"
-        val media = decode(bytes, sticker)
-        if (media != null) return ShellImageReadResult(media, "")
-
-        val providerError = bytes.toString(Charsets.UTF_8)
-        val reason = when {
-            "SecurityException" in providerError || "Permission Denial" in providerError -> "image_uri_permission_denied"
-            "FileNotFoundException" in providerError || "No such file" in providerError -> "image_uri_target_missing"
-            "Unknown URI" in providerError || "No content provider" in providerError -> "image_uri_provider_unavailable"
-            else -> "image_uri_response_not_decodable"
-        }
-        return ShellImageReadResult(null, reason)
-    }
-
-    /** Copies an audio/video URI explicitly attached to the current MessagingStyle notification. */
-    fun readHistoryAttachment(
-        notification: Notification,
-        notificationUserId: Int,
-        notificationPostedAtMs: Long
-    ): HistoryAttachmentReadResult {
-        val extras = notification.extras ?: return HistoryAttachmentReadResult(null, null, "no_attachment_metadata")
-        val messageBundles = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }
-            .getOrNull()?.filterIsInstance<Bundle>().orEmpty().takeLast(MAX_MESSAGES_LOOKED_AT)
-        val candidates = messageBundles.mapNotNull { bundle ->
-            val mime = runCatching { bundle.getString(MESSAGE_TYPE) }.getOrNull()?.lowercase() ?: return@mapNotNull null
-            val kind = when {
-                mime.startsWith("audio/") -> "audio"
-                mime.startsWith("video/") -> "video"
-                else -> return@mapNotNull null
-            }
-            val uri = messageUri(bundle) ?: return@mapNotNull null
-            Triple(bundle, mime, kind) to uri
-        }
-        if (candidates.isEmpty()) return HistoryAttachmentReadResult(null, null, "no_audio_video_attachment")
-
-        val newestTimestamp = messageBundles.mapNotNull(::messageTimestampMs).maxOrNull()
-        val current = candidates.filter { (item, _) ->
-            val timestamp = messageTimestampMs(item.first)
-            if (timestamp == null) candidates.size == 1 else {
-                val reference = newestTimestamp ?: notificationPostedAtMs
-                timestamp >= reference - ATTACHMENT_MESSAGE_WINDOW_MS &&
-                    timestamp <= reference + ATTACHMENT_FUTURE_WINDOW_MS &&
-                    timestamp >= notificationPostedAtMs - ATTACHMENT_MESSAGE_WINDOW_MS
-            }
-        }
-        if (current.size != 1) {
-            return HistoryAttachmentReadResult(null, null, "stale_or_ambiguous_media_message")
-        }
-        val selected = current.single()
-        val mime = selected.first.second
-        val kind = selected.first.third
-        val uri = selected.second
-        val direct = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { readLimited(it, MAX_ATTACHMENT_BYTES.toInt()) }
-        }.getOrNull()?.takeIf(ByteArray::isNotEmpty)
-        val bytes = direct ?: if (ShizukuManager.hasPermission()) {
-            val command = when (uri.scheme) {
-                "content" -> buildContentUriReadCommand(uri.toString(), notificationUserId)
-                "file" -> uri.path?.let { "cat ${shellQuote(it)}" }
-                else -> null
-            }
-            command?.let { ShizukuManager.runShellForBytes(it, MAX_ATTACHMENT_BYTES.toInt()) }
-        } else null
-        if (bytes == null || bytes.isEmpty()) {
-            val reason = if (!ShizukuManager.hasPermission()) "media_uri_permission_denied" else "media_attachment_unreadable"
-            return HistoryAttachmentReadResult(null, null, reason)
-        }
-        return HistoryAttachmentReadResult(bytes, mime, null, kind)
-    }
-
-    fun expectsHistoryAttachment(notification: Notification): Boolean =
-        runCatching { notification.extras?.getParcelableArray(Notification.EXTRA_MESSAGES) }
-            .getOrNull()?.filterIsInstance<Bundle>()?.takeLast(MAX_MESSAGES_LOOKED_AT)
-            ?.any { bundle ->
-                val mime = runCatching { bundle.getString(MESSAGE_TYPE) }.getOrNull().orEmpty()
-                (mime.startsWith("audio/", true) || mime.startsWith("video/", true)) && messageUri(bundle) != null
-            } == true
-
-    /** True when the notification carries a picture link, big picture, or image-only caption. */
-    fun expectsHistoryImage(notification: Notification, shadeText: String): Boolean {
+    /** True when the notification carries a picture link, a big picture, or only a picture label as text (see PictureRetryPlan). */
+    fun expectsMedia(notification: Notification, shadeText: String): Boolean {
         val extras = notification.extras ?: return false
         val hasLink = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }.getOrNull()
             ?.filterIsInstance<Bundle>()?.takeLast(MAX_MESSAGES_LOOKED_AT)
             ?.any { b ->
                 val mime = runCatching { b.getString(MESSAGE_TYPE) }.getOrNull()
-                messageUri(b) != null && (mime == null || mime.startsWith("image/", true))
+                messageUri(b) != null && (mime == null || isSupportedMime(mime))
             } == true
         val hasBig = runCatching {
             extras.containsKey(Notification.EXTRA_PICTURE) ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && extras.containsKey(Notification.EXTRA_PICTURE_ICON))
         }.getOrDefault(false)
-        val textSuggestsImage = shadeText.isNotBlank() &&
-            (isPictureLabel(shadeText) || isPictureEventLabel(shadeText))
-        return PictureRetryPlan.expectsPicture(hasLink, hasBig, textSuggestsImage)
+        return PictureRetryPlan.expectsPicture(hasLink, hasBig, shadeText.isNotBlank() && isPictureLabel(shadeText))
     }
-
-    fun expectsMedia(notification: Notification, shadeText: String): Boolean =
-        expectsHistoryAttachment(notification) || expectsHistoryImage(notification, shadeText)
-
-    private fun imageUriCandidates(
-        notification: Notification,
-        packageName: String,
-        notificationPostedAtMs: Long
-    ): List<ImageUriCandidate> {
-        val extras = notification.extras ?: return emptyList()
-        val candidates = mutableListOf<ImageUriCandidate>()
-        val isWhatsApp = packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b"
-        val messages = runCatching { extras.getParcelableArray(Notification.EXTRA_MESSAGES) }
-            .getOrNull()?.filterIsInstance<Bundle>().orEmpty()
-            .takeLast(MAX_MESSAGES_LOOKED_AT)
-        val newestMessageTime = messages.mapNotNull(::messageTimestampMs).maxOrNull()
-        for (bundle in messages) {
-            val uri = messageUri(bundle) ?: continue
-            val mime = runCatching { bundle.getString(MESSAGE_TYPE) }.getOrNull()
-            if (mime != null && !mime.startsWith("image/", ignoreCase = true)) continue
-            val messageTime = messageTimestampMs(bundle)
-            if (isWhatsApp && !isCurrentNotificationImageMessage(
-                    messageTime,
-                    newestMessageTime,
-                    notificationPostedAtMs,
-                    messages.size
-                )
-            ) continue
-            candidates += ImageUriCandidate(
-                uri = uri,
-                mimeType = mime,
-                isSticker = isStickerMessage(bundle, mime, ""),
-                isMessageAttachment = true,
-                messageTimeMs = messageTime
-            )
-        }
-
-        // On WhatsApp prefer the timestamped MessagingStyle payload. An extra picture icon can be
-        // retained from an earlier chat state, so only use it when no message URI exists.
-        if (isWhatsApp && messages.any { messageUri(it) != null }) {
-            return candidates.distinctBy { it.uri.toString() }
-        }
-
-        fun addPictureIcon(icon: Icon?) {
-            if (icon == null) return
-            val uri = runCatching {
-                if (icon.type == Icon.TYPE_URI || icon.type == Icon.TYPE_URI_ADAPTIVE_BITMAP) icon.uri else null
-            }.getOrNull() ?: return
-            candidates += ImageUriCandidate(uri, mimeType = null, isSticker = false, isMessageAttachment = false)
-        }
-
-        when (val rawPicture = runCatching { extras.get(Notification.EXTRA_PICTURE) }.getOrNull()) {
-            is Icon -> addPictureIcon(rawPicture)
-            is Uri -> candidates += ImageUriCandidate(rawPicture, mimeType = null, isSticker = false, isMessageAttachment = false)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val pictureIcon = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    extras.getParcelable(Notification.EXTRA_PICTURE_ICON, Icon::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    extras.getParcelable<Icon>(Notification.EXTRA_PICTURE_ICON)
-                }
-            }.getOrNull()
-            addPictureIcon(pictureIcon)
-        }
-        return candidates.distinctBy { it.uri.toString() }
-    }
-
-    private fun messageTimestampMs(bundle: Bundle): Long? =
-        runCatching { bundle.getLong(MESSAGE_TIMESTAMP) }.getOrNull()?.takeIf { it > 0L }
 
     private fun readMessages(
         key: String, extras: Bundle, shadeText: String, packageName: String, postedAtMs: Long, allowFallbacks: Boolean
@@ -395,23 +110,6 @@ class NotificationMediaReader(private val context: Context) {
             bundle.getParcelable<Uri>(MESSAGE_URI)
         }
     }.getOrNull()
-
-    data class HistoryImageReadResult(val media: NotificationMedia?, val reason: String?)
-    data class HistoryAttachmentReadResult(
-        val bytes: ByteArray?,
-        val mimeType: String?,
-        val reason: String?,
-        val kind: String? = null
-    )
-
-    private data class ImageUriCandidate(
-        val uri: Uri,
-        val mimeType: String?,
-        val isSticker: Boolean,
-        val isMessageAttachment: Boolean,
-        val messageTimeMs: Long? = null
-    )
-    private data class ShellImageReadResult(val media: NotificationMedia?, val reason: String)
 
     private fun loadAttachment(cacheKey: String, uri: Uri, mime: String, kind: NotificationMediaKind): NotificationMedia? {
         var temporary: File? = null
@@ -510,17 +208,9 @@ class NotificationMediaReader(private val context: Context) {
         return loadFromAppFolder(packageName, postedAtMs, shadeText, stickerHint)
     }
 
-    private fun loadViaShell(
-        uri: Uri,
-        mime: String?,
-        shadeText: String,
-        stickerHint: Boolean = false,
-        androidUserId: Int = android.os.Process.myUid() / 100_000
-    ): NotificationMedia? {
+    private fun loadViaShell(uri: Uri, mime: String?, shadeText: String, stickerHint: Boolean = false): NotificationMedia? {
         val command = when (uri.scheme) {
-            // A notification can belong to a cloned/work profile. Resolve the provider in the
-            // notification's Android user, not Island's user, or the URI may look unreadable.
-            "content" -> buildContentUriReadCommand(uri.toString(), androidUserId)
+            "content" -> "content read --user ${android.os.Process.myUid() / 100000} --uri ${shellQuote(uri.toString())}"
             "file" -> uri.path?.let { "cat ${shellQuote(it)}" }
             else -> null
         } ?: return null
@@ -577,14 +267,14 @@ class NotificationMediaReader(private val context: Context) {
 
     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
-    private fun readLimited(input: java.io.InputStream, maxBytes: Int = MAX_BYTES): ByteArray? {
+    private fun readLimited(input: java.io.InputStream): ByteArray? {
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
         while (true) {
             val read = input.read(buffer)
             if (read < 0) break
             out.write(buffer, 0, read)
-            if (out.size() > maxBytes) return null
+            if (out.size() > MAX_BYTES) return null
         }
         return out.toByteArray()
     }
@@ -654,13 +344,10 @@ class NotificationMediaReader(private val context: Context) {
         const val MESSAGE_URI = "uri"
         const val MESSAGE_TYPE = "type"
         const val MESSAGE_TEXT = "text"
-        const val MESSAGE_TIMESTAMP = "time"
         const val MAX_MESSAGES_LOOKED_AT = 6
         const val MAX_MEDIA = 4
         const val MAX_BYTES = 4 * 1024 * 1024
         const val MAX_ATTACHMENT_BYTES = 16L * 1024L * 1024L
-        const val ATTACHMENT_MESSAGE_WINDOW_MS = 10 * 60 * 1000L
-        const val ATTACHMENT_FUTURE_WINDOW_MS = 2 * 60 * 1000L
         const val MAX_ATTACHMENT_CACHE_BYTES = 128L * 1024L * 1024L
         const val CACHE_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
         const val MAX_SIDE = 1024
@@ -668,9 +355,3 @@ class NotificationMediaReader(private val context: Context) {
 
     private class AttachmentTooLargeException : IllegalArgumentException("Notification attachment exceeds the cache limit")
 }
-
-/** Builds the ADB content command for the Android profile that owns a notification attachment. */
-internal fun buildContentUriReadCommand(uri: String, androidUserId: Int): String =
-    "content read --user ${androidUserId.coerceAtLeast(0)} --uri ${shellQuoteContentUri(uri)}"
-
-private fun shellQuoteContentUri(value: String): String = "'" + value.replace("'", "'\\''") + "'"

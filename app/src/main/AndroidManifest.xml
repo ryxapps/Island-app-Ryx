@@ -150,16 +150,6 @@
             android:exported="false" />
 
         <provider
-            android:name=".util.NotificationHistoryFileProvider"
-            android:authorities="${applicationId}.history-media"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/history_media_paths" />
-        </provider>
-
-        <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:multiprocess="false"

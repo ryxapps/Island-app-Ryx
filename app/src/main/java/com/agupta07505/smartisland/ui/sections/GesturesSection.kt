@@ -68,7 +68,6 @@ private enum class ConfigurableGesture(
             SwipeAction.NotificationShade,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.None
         ),
         isPillGesture = true
@@ -89,7 +88,6 @@ private enum class ConfigurableGesture(
             SwipeAction.NotificationShade,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.None
         ),
         isPillGesture = true
@@ -119,7 +117,6 @@ private enum class ConfigurableGesture(
             SwipeAction.NotificationShade,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.DismissCurrent,
             SwipeAction.None
         ),
@@ -140,7 +137,6 @@ private enum class ConfigurableGesture(
             SwipeAction.Collapse,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.NotificationShade,
             SwipeAction.None
         ),
@@ -160,7 +156,6 @@ private enum class ConfigurableGesture(
             SwipeAction.Collapse,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.NotificationShade,
             SwipeAction.None
         ),
@@ -176,7 +171,6 @@ private enum class ConfigurableGesture(
             SwipeAction.NextSibling,
             SwipeAction.PreviousSibling,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.NotificationShade,
             SwipeAction.DismissCurrent,
             SwipeAction.DismissAll,
@@ -200,7 +194,6 @@ private enum class ConfigurableGesture(
             SwipeAction.Collapse,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.NotificationShade,
             SwipeAction.None
         ),
@@ -220,7 +213,6 @@ private enum class ConfigurableGesture(
             SwipeAction.Collapse,
             SwipeAction.OpenApp,
             SwipeAction.FloatingWindow,
-            SwipeAction.Bubble,
             SwipeAction.NotificationShade,
             SwipeAction.None
         ),
@@ -268,8 +260,6 @@ fun GesturesSection(
             ) {
                 GestureSensitivityRow(settings = settings, repository = repository)
             }
-
-            GestureDiagnosticsCard(settings.gestureSensitivity)
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -863,7 +853,6 @@ internal fun getSwipeActionTitle(action: SwipeAction): String = when (action) {
     SwipeAction.Expand -> stringResource(R.string.swipe_action_expand_title)
     SwipeAction.OpenApp -> stringResource(R.string.swipe_action_open_app_title)
     SwipeAction.FloatingWindow -> stringResource(R.string.swipe_action_floating_window_title)
-    SwipeAction.Bubble -> stringResource(R.string.swipe_action_bubble_title)
     SwipeAction.NotificationShade -> stringResource(R.string.swipe_action_notification_shade_title)
     SwipeAction.NextPrevious, SwipeAction.NextNotification -> stringResource(R.string.swipe_action_next_notification_title)
     SwipeAction.PreviousNotification -> stringResource(R.string.swipe_action_prev_notification_title)
@@ -886,7 +875,6 @@ private fun getSwipeActionDescription(action: SwipeAction): String = when (actio
     SwipeAction.Expand -> stringResource(R.string.swipe_action_expand_desc)
     SwipeAction.OpenApp -> stringResource(R.string.swipe_action_open_app_desc)
     SwipeAction.FloatingWindow -> stringResource(R.string.swipe_action_floating_window_desc)
-    SwipeAction.Bubble -> stringResource(R.string.swipe_action_bubble_desc)
     SwipeAction.NotificationShade -> stringResource(R.string.swipe_action_notification_shade_desc)
     SwipeAction.NextPrevious, SwipeAction.NextNotification -> stringResource(R.string.swipe_action_next_notification_desc)
     SwipeAction.PreviousNotification -> stringResource(R.string.swipe_action_prev_notification_desc)
@@ -908,7 +896,6 @@ private fun getSwipeActionIcon(action: SwipeAction): ImageVector = when (action)
     SwipeAction.Expand -> Icons.Rounded.ExpandMore
     SwipeAction.OpenApp -> Icons.AutoMirrored.Rounded.OpenInNew
     SwipeAction.FloatingWindow -> Icons.Rounded.PictureInPicture
-    SwipeAction.Bubble -> Icons.Rounded.ChatBubble
     SwipeAction.NotificationShade -> Icons.Rounded.Notifications
     SwipeAction.NextPrevious, SwipeAction.NextNotification -> Icons.AutoMirrored.Rounded.ArrowForward
     SwipeAction.PreviousNotification -> Icons.AutoMirrored.Rounded.ArrowBack

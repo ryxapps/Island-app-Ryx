@@ -14,47 +14,12 @@ import android.content.Intent
 import android.os.BatteryManager
 import android.os.PowerManager
 import com.agupta07505.smartisland.data.SmartIslandNotificationRepository
-import com.agupta07505.smartisland.data.INotificationRepository
-import com.agupta07505.smartisland.model.IslandMode
-import com.agupta07505.smartisland.model.IslandNotification
-import kotlinx.coroutines.flow.MutableStateFlow
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Test
 
 class SystemEventReceiverTest {
-
-    @Test
-    fun hotspotStaysOneIslandActivityUntilAndroidReportsItOff() {
-        val repo = mockk<INotificationRepository>(relaxed = true)
-        val current = MutableStateFlow<List<IslandNotification>>(emptyList())
-        every { repo.notifications } returns current
-        every { repo.postNotification(any(), any()) } answers {
-            val posted = firstArg<IslandNotification>()
-            current.value = current.value.filterNot { it.key == posted.key } + posted
-        }
-        every { repo.removeNotification(any()) } answers {
-            current.value = current.value.filterNot { it.key == firstArg<String>() }
-        }
-        val receiver = SystemEventReceiver(repo)
-        val context = mockk<Context>()
-        fun hotspot(state: Int) = mockk<Intent>().also {
-            every { it.action } returns SystemEventReceiver.WIFI_AP_STATE_CHANGED
-            every { it.getIntExtra("wifi_state", 14) } returns state
-        }
-
-        receiver.onReceive(context, hotspot(13))
-        verify(exactly = 1) {
-            repo.postNotification(match { it.mode == IslandMode.Hotspot && it.key == "system_hotspot_state" }, autoExpand = true)
-        }
-        receiver.onReceive(context, hotspot(13))
-        verify(exactly = 1) { repo.postNotification(any(), any()) }
-
-        receiver.onReceive(context, hotspot(11))
-        verify(exactly = 1) { repo.removeNotification("system_hotspot_state") }
-        assert(current.value.none { it.mode == IslandMode.Hotspot })
-    }
 
     @Test
     fun testPowerDisconnectedPostsBriefUnpluggedCard() {

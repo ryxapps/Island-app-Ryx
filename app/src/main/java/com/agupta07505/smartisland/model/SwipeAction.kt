@@ -20,7 +20,6 @@ enum class SwipeAction(val id: String) {
     Collapse("Collapse"),
     OpenApp("OpenApp"),
     FloatingWindow("FloatingWindow"),
-    Bubble("Bubble"),
     NotificationShade("NotificationShade"),
     NextPrevious("NextPrevious"),
     NextNotification("NextNotification"),

@@ -29,7 +29,6 @@ fun OverlayIsland(
     onLaunchApp: (String) -> Unit,
     onAppAction: (String, com.agupta07505.smartisland.model.AppShortcutAction) -> Unit = { _, _ -> },
     onOpenFloatingWindow: () -> Unit,
-    onOpenBubble: () -> Unit = {},
     onOpenNotificationShade: () -> Unit = {},
     modifier: Modifier = Modifier,
     isFullWidth: Boolean = true
@@ -217,7 +216,6 @@ fun OverlayIsland(
         onDismissNotification = { viewModel.dismissCurrentNotification() },
         onDismissAllNotifications = { viewModel.dismissAllNotifications() },
         onOpenFloatingWindow = onOpenFloatingWindow,
-        onOpenBubble = onOpenBubble,
         onOpenNotificationShade = onOpenNotificationShade,
         statusBarHeight = statusBarHeight,
         isInputActive = isInputActive,

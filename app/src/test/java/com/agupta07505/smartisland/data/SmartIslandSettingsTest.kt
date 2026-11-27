@@ -47,7 +47,7 @@ class SmartIslandSettingsTest {
         assertEquals(3, settings.notificationCooldownThreshold)
         assertEquals(emptySet<String>(), settings.notificationCooldownExcludedPackages)
         assertEquals(true, settings.enableNotificationHistory)
-        assertEquals(-1, settings.notificationHistoryRetentionHours)
+        assertEquals(8760, settings.notificationHistoryRetentionHours)
         assertEquals(true, settings.developerModeEnabled)
         assertEquals(false, settings.recordLogs)
         assertEquals(false, settings.enableNotchMode)
@@ -134,7 +134,6 @@ class SmartIslandSettingsTest {
             allowNetworkChecks = false,
             enableNotificationHistory = true,
             notificationHistoryRetentionHours = 48,
-            historyExcludedPackages = setOf("com.private.mail", "com.bank.app"),
             developerModeEnabled = true,
             recordLogs = true,
             enableNotchMode = true,

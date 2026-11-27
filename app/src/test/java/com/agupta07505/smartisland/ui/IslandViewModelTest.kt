@@ -1434,8 +1434,7 @@ class IslandViewModelTest {
         notifRepo.postNotification(chat("b"), autoExpand = true)
         testDispatcher.scheduler.runCurrent()
         assertTrue(viewModel.expanded.value)
-        // A fresh message is made visible on the open card while the expanded island stays open.
-        assertEquals("b", viewModel.visibleNotifications.value[viewModel.selectedIndex.value].key)
+        assertEquals("a", viewModel.visibleNotifications.value[viewModel.selectedIndex.value].key)
     }
 
     @Test

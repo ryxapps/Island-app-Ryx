@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -58,27 +59,6 @@ import com.agupta07505.smartisland.util.swipeChangesCard
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-
-/** What the main gesture loop should do when the active pointer lifts. */
-internal enum class MainGestureUpDisposition {
-    NotUp,
-    ChildConsumed,
-    ParentHandles
-}
-
-/**
- * Child controls own a consumed lift. The parent still has to close its pointer sequence, but must not run its own
- * tap/swipe action as well. The sibling picker is the exception: its tap is handled by the existing picker guard.
- */
-internal fun mainGestureUpDisposition(
-    isUp: Boolean,
-    isConsumed: Boolean,
-    pickerTouchAtStart: Boolean
-): MainGestureUpDisposition = when {
-    !isUp -> MainGestureUpDisposition.NotUp
-    isConsumed && !pickerTouchAtStart -> MainGestureUpDisposition.ChildConsumed
-    else -> MainGestureUpDisposition.ParentHandles
-}
 
 /**
  * All touch handling on the island shell itself: tap, hold, drag with finger-follow, the pill swipe actions
@@ -265,17 +245,11 @@ internal fun Modifier.islandMainGestures(
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == pointerId } ?: break
 
-                    // A child control may consume its up event (the expanded card itself is clickable). Close the parent
-                    // sequence too, but let the child's action remain the only action for that touch.
-                    val upDisposition = mainGestureUpDisposition(
-                        isUp = change.changedToUpIgnoreConsumed(),
-                        isConsumed = change.isConsumed,
-                        pickerTouchAtStart = pickerTouchAtStart
-                    )
-                    if (upDisposition != MainGestureUpDisposition.NotUp) {
-                        holdJob.cancel()
-                        if (upDisposition == MainGestureUpDisposition.ChildConsumed) break
+                    // A picker row consumes its own (accepted) tap; the island must still see that lift, or this loop would wait for
+                    // the next touch and the hold buzz would fire 300 ms later.
+                    if (change.changedToUp() || (pickerTouchAtStart && change.changedToUpIgnoreConsumed())) {
                         change.consume()
+                        holdJob.cancel()
                         if (childScrolled) break
                         // A plain tap on the picker was the picker's (its row or its button handled it); nothing else runs.
                         if (pickerTouchAtStart && !isDragging) break

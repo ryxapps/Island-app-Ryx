@@ -127,7 +127,6 @@ class SmartIslandSettingsRepository(private val context: Context) {
         val DetectTransfersBySpeed = booleanPreferencesKey("detect_transfers_by_speed")
         val EnableNotificationHistory = booleanPreferencesKey("enable_notification_history")
         val NotificationHistoryRetentionHours = intPreferencesKey("notification_history_retention_hours")
-        val HistoryExcludedPackages = stringSetPreferencesKey("history_excluded_packages")
         val ShowBluetoothBattery = booleanPreferencesKey("show_bluetooth_battery")
         val EnableBatteryMode = booleanPreferencesKey("enable_battery_mode")
         val EnableNotificationCooldown = booleanPreferencesKey("enable_notification_cooldown")
@@ -500,7 +499,6 @@ class SmartIslandSettingsRepository(private val context: Context) {
                 detectTransfersBySpeed = prefs[Keys.DetectTransfersBySpeed] ?: defaults.detectTransfersBySpeed,
                 enableNotificationHistory = prefs[Keys.EnableNotificationHistory] ?: defaults.enableNotificationHistory,
                 notificationHistoryRetentionHours = prefs[Keys.NotificationHistoryRetentionHours] ?: defaults.notificationHistoryRetentionHours,
-                historyExcludedPackages = prefs[Keys.HistoryExcludedPackages] ?: defaults.historyExcludedPackages,
                 showBluetoothBattery = prefs[Keys.ShowBluetoothBattery] ?: defaults.showBluetoothBattery,
                 enableBatteryMode = prefs[Keys.EnableBatteryMode] ?: defaults.enableBatteryMode,
                 enableNotificationCooldown = prefs[Keys.EnableNotificationCooldown] ?: defaults.enableNotificationCooldown,
@@ -1379,12 +1377,6 @@ class SmartIslandSettingsRepository(private val context: Context) {
     suspend fun setNotificationHistoryRetentionHours(value: Int) = editSafely {
         it[Keys.NotificationHistoryRetentionHours] = value
     }
-    suspend fun setHistoryExcludedPackages(value: Set<String>) = editSafely {
-        it[Keys.HistoryExcludedPackages] = value
-            .asSequence()
-            .filter { pkg -> pkg.isNotBlank() && pkg.length <= MAX_PACKAGE_NAME_LENGTH }
-            .toSet()
-    }
     suspend fun setShowBluetoothBattery(value: Boolean) = editSafely {
         it[Keys.ShowBluetoothBattery] = value
     }
@@ -1678,10 +1670,6 @@ class SmartIslandSettingsRepository(private val context: Context) {
         prefs[Keys.DetectTransfersBySpeed] = settings.detectTransfersBySpeed
         prefs[Keys.EnableNotificationHistory] = settings.enableNotificationHistory
         prefs[Keys.NotificationHistoryRetentionHours] = settings.notificationHistoryRetentionHours
-        prefs[Keys.HistoryExcludedPackages] = settings.historyExcludedPackages
-            .asSequence()
-            .filter { it.isNotBlank() && it.length <= MAX_PACKAGE_NAME_LENGTH }
-            .toSet()
         prefs[Keys.ShowBluetoothBattery] = settings.showBluetoothBattery
         prefs[Keys.EnableBatteryMode] = settings.enableBatteryMode
         prefs[Keys.EnableNotificationCooldown] = settings.enableNotificationCooldown

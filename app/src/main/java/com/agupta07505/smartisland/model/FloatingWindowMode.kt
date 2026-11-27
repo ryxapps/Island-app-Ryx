@@ -14,13 +14,11 @@ package com.agupta07505.smartisland.model
  */
 enum class FloatingWindowMode(val id: String) {
     System("system"),
-    Lmo("lmo"),
-    Bubble("bubble");
+    Lmo("lmo");
 
     companion object {
         const val ID_SYSTEM = "system"
         const val ID_LMO = "lmo"
-        const val ID_BUBBLE = "bubble"
         val VALID_IDS: Set<String> = entries.map { it.id }.toSet()
 
         fun fromId(id: String?): FloatingWindowMode = entries.firstOrNull { it.id == id } ?: System
@@ -28,11 +26,10 @@ enum class FloatingWindowMode(val id: String) {
 }
 
 /** Floating-window outcome decided from settings alone (no Android types, so unit-testable). */
-enum class FloatingWindowRoute { Off, System, Lmo, Bubble }
+enum class FloatingWindowRoute { Off, System, Lmo }
 
 fun floatingWindowRoute(enabled: Boolean, modeId: String?): FloatingWindowRoute = when {
     !enabled -> FloatingWindowRoute.Off
     FloatingWindowMode.fromId(modeId) == FloatingWindowMode.Lmo -> FloatingWindowRoute.Lmo
-    FloatingWindowMode.fromId(modeId) == FloatingWindowMode.Bubble -> FloatingWindowRoute.Bubble
     else -> FloatingWindowRoute.System
 }

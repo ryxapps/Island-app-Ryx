@@ -35,29 +35,4 @@ internal object PictureFolderPick {
             .filter { c -> SKIPPED.none { c.path.contains(it, ignoreCase = true) } }
             .filter { c -> !sticker || c.path.contains("sticker", ignoreCase = true) }
             .maxWithOrNull(compareBy<Candidate>({ it.seconds }, { it.modified })) // equal newest times: the later modified wins
-
-    /** Strict fallback for WhatsApp when Android exposes an image URI but denies opening it across profiles. */
-    fun pickWhatsAppImage(
-        listing: String,
-        mediaDirectory: String,
-        postedAtMs: Long,
-        sticker: Boolean
-    ): Candidate? {
-        val root = mediaDirectory.trimEnd('/') + "/"
-        val minTime = postedAtMs - 120_000L
-        val maxTime = postedAtMs + 120_000L
-        val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif")
-        return parse(listing, sticker)
-            .filter { it.path.startsWith(root, ignoreCase = true) }
-            .filter { it.seconds * 1000L in minTime..maxTime }
-            .filter { candidate -> SKIPPED.none { candidate.path.contains(it, ignoreCase = true) } }
-            .filter { candidate ->
-                if (sticker) {
-                    candidate.path.contains("sticker", ignoreCase = true)
-                } else {
-                    candidate.path.substringAfterLast('.', "").lowercase() in imageExtensions
-                }
-            }
-            .minByOrNull { kotlin.math.abs(it.seconds * 1000L - postedAtMs) }
-    }
 }

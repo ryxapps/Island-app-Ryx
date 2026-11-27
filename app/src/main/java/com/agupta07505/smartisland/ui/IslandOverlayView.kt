@@ -61,7 +61,6 @@ fun IslandOverlayView(
     onToggleExpanded: () -> Unit,
     onDismissNotification: () -> Unit,
     onOpenFloatingWindow: () -> Unit,
-    onOpenBubble: () -> Unit = {},
     onOpenNotificationShade: () -> Unit = {},
     statusBarHeight: Float,
     /** The idle widgets are held off the pill (Settings > Idle widgets: off after tap to close / long press to hide). */
@@ -124,7 +123,6 @@ fun IslandOverlayView(
         onDismissNotification = onDismissNotification,
         onDismissAllNotifications = onDismissAllNotifications,
         onOpenFloatingWindow = onOpenFloatingWindow,
-        onOpenBubble = onOpenBubble,
         onOpenNotificationShade = onOpenNotificationShade,
         onOpenNotification = onOpenNotification,
         onPageSelected = onPageSelected,

@@ -19,19 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import com.agupta07505.smartisland.ui.glass.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,10 +33,6 @@ import com.agupta07505.smartisland.data.SmartIslandSettings
 import com.agupta07505.smartisland.data.SmartIslandSettingsRepository
 import com.agupta07505.smartisland.model.FloatingWindowMode
 import com.agupta07505.smartisland.ui.search.searchAnchor
-import com.agupta07505.smartisland.util.ShizukuManager
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 
 /**
@@ -56,21 +45,10 @@ fun FloatingWindowRow(
     repository: SmartIslandSettingsRepository
 ) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var bubbleReadiness by remember(context) { mutableStateOf(readBubbleReadiness(context)) }
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) bubbleReadiness = readBubbleReadiness(context)
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     val selected = FloatingWindowMode.fromId(settings.floatingWindowMode).id
     val options = listOf(
         FloatingWindowMode.ID_SYSTEM to stringResource(R.string.floating_window_mode_system),
-        FloatingWindowMode.ID_LMO to stringResource(R.string.floating_window_mode_lmo),
-        FloatingWindowMode.ID_BUBBLE to stringResource(R.string.floating_window_mode_bubble)
+        FloatingWindowMode.ID_LMO to stringResource(R.string.floating_window_mode_lmo)
     )
     Column(
         modifier = Modifier
@@ -140,41 +118,12 @@ fun FloatingWindowRow(
             }
             Text(
                 text = stringResource(
-                    when (selected) {
-                        FloatingWindowMode.ID_LMO -> R.string.floating_window_mode_lmo_desc
-                        FloatingWindowMode.ID_BUBBLE -> R.string.floating_window_mode_bubble_desc
-                        else -> R.string.floating_window_mode_system_desc
-                    }
+                    if (selected == FloatingWindowMode.ID_LMO) R.string.floating_window_mode_lmo_desc
+                    else R.string.floating_window_mode_system_desc
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (selected == FloatingWindowMode.ID_BUBBLE) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(bubbleReadiness),
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (bubbleReadiness == R.string.floating_window_bubble_ready)
-                            MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
-                    if (ShizukuManager.isBinderAvailable() && !ShizukuManager.hasPermission()) {
-                        TextButton(onClick = { ShizukuManager.requestPermission() }) {
-                            Text(stringResource(R.string.floating_window_bubble_grant))
-                        }
-                    }
-                }
-            }
         }
     }
-}
-
-private fun readBubbleReadiness(context: android.content.Context): Int = when {
-    !ShizukuManager.isInstalled(context) || !ShizukuManager.isBinderAvailable() -> R.string.floating_window_bubble_shizuku_off
-    !ShizukuManager.hasPermission() -> R.string.floating_window_bubble_permission_needed
-    else -> R.string.floating_window_bubble_ready
 }

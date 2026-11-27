@@ -23,7 +23,6 @@ class FloatingWindowModeTest {
     fun onRoutesByMode() {
         assertEquals(FloatingWindowRoute.System, floatingWindowRoute(true, FloatingWindowMode.ID_SYSTEM))
         assertEquals(FloatingWindowRoute.Lmo, floatingWindowRoute(true, FloatingWindowMode.ID_LMO))
-        assertEquals(FloatingWindowRoute.Bubble, floatingWindowRoute(true, FloatingWindowMode.ID_BUBBLE))
     }
 
     @Test
@@ -41,10 +40,10 @@ class FloatingWindowModeTest {
 
     @Test
     fun settingsSurviveBackupAndBadValuesAreRepaired() {
-        val s = SmartIslandSettings(floatingWindowEnabled = false, floatingWindowMode = FloatingWindowMode.ID_BUBBLE)
+        val s = SmartIslandSettings(floatingWindowEnabled = false, floatingWindowMode = FloatingWindowMode.ID_LMO)
         val back = SmartIslandSettings.fromJson(s.toJson(appVersion = "1"))
         assertEquals(false, back.floatingWindowEnabled)
-        assertEquals(FloatingWindowMode.ID_BUBBLE, back.floatingWindowMode)
+        assertEquals(FloatingWindowMode.ID_LMO, back.floatingWindowMode)
         val bad = SmartIslandSettings.fromJson(s.copy(floatingWindowMode = "x").toJson(appVersion = "1"))
         assertEquals(FloatingWindowMode.ID_SYSTEM, bad.floatingWindowMode)
     }

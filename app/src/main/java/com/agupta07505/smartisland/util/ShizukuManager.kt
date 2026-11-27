@@ -126,28 +126,6 @@ object ShizukuManager {
         }
     }
 
-    /** Runs a command as the Shizuku shell user, combining output and checking its exit status. */
-    suspend fun runShellCommand(command: String): Result<String> = withContext(Dispatchers.IO) {
-        if (!hasPermission()) {
-            return@withContext Result.failure(IllegalStateException("Shizuku permission not granted or service binder offline."))
-        }
-        runCatching {
-            val newProcessMethod = Shizuku::class.java.getDeclaredMethod(
-                "newProcess",
-                Array<String>::class.java,
-                Array<String>::class.java,
-                String::class.java
-            ).apply { isAccessible = true }
-            val process = newProcessMethod.invoke(null, arrayOf("sh", "-c", "$command 2>&1"), null, null) as Process
-            val output = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-            val exitCode = process.waitFor()
-            if (exitCode != 0) {
-                throw RuntimeException(output.ifBlank { "Shell command exited with status $exitCode." })
-            }
-            output
-        }
-    }
-
     /**
      * Starts one shell command through Shizuku and returns the running process, so its output can be read line by
      * line while it keeps running (a `logcat` follow).
