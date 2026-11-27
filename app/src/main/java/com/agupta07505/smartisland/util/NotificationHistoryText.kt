@@ -36,11 +36,12 @@ internal object NotificationHistoryText {
             val sender = runCatching { bundle.getCharSequence(SENDER)?.toString()?.trim() }.getOrNull()
                 ?.takeIf(String::isNotBlank)
                 ?: runCatching {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@runCatching null
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         bundle.getParcelable(SENDER_PERSON, android.app.Person::class.java)?.name?.toString()
                     } else {
                         @Suppress("DEPRECATION")
-                        (bundle.getParcelable<android.app.Person>(SENDER_PERSON))?.name?.toString()
+                        bundle.getParcelable<android.app.Person>(SENDER_PERSON)?.name?.toString()
                     }
                 }.getOrNull()?.takeIf(String::isNotBlank)
             if (sender == null) text else "$sender: $text"

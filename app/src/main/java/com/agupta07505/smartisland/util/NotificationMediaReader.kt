@@ -332,7 +332,9 @@ class NotificationMediaReader(private val context: Context) {
         fun addPictureIcon(icon: Icon?) {
             if (icon == null) return
             val uri = runCatching {
-                if (icon.type == Icon.TYPE_URI || icon.type == Icon.TYPE_URI_ADAPTIVE_BITMAP) icon.uri else null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    (icon.type == Icon.TYPE_URI || icon.type == Icon.TYPE_URI_ADAPTIVE_BITMAP)
+                ) icon.uri else null
             }.getOrNull() ?: return
             candidates += ImageUriCandidate(uri, mimeType = null, isSticker = false, isMessageAttachment = false)
         }

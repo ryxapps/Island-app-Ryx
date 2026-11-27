@@ -12,6 +12,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.os.storage.StorageManager
 import com.agupta07505.smartisland.util.runCatchingLogged
 import org.json.JSONArray
 import java.io.File
@@ -215,6 +216,10 @@ class NotificationHistoryDbHelper(context: Context, databaseName: String = DATAB
     private fun <T> withValidatedBackup(input: InputStream, action: (File, Int) -> T?): T? {
         val file = File.createTempFile("ryx-history-import-", ".db", appContext.cacheDir)
         try {
+            val allocatableBytes = runCatching {
+                val storageManager = appContext.getSystemService(StorageManager::class.java)
+                storageManager.getAllocatableBytes(storageManager.getUuidForPath(file))
+            }.getOrElse { return null }
             file.outputStream().buffered().use { output ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 var copied = 0L
@@ -223,7 +228,7 @@ class NotificationHistoryDbHelper(context: Context, databaseName: String = DATAB
                     if (read < 0) break
                     copied += read
                     if (copied > MAX_SQLITE_BACKUP_BYTES ||
-                        copied > (file.usableSpace - SQLITE_BACKUP_FREE_SPACE_RESERVE_BYTES).coerceAtLeast(0L)
+                        copied > (allocatableBytes - SQLITE_BACKUP_FREE_SPACE_RESERVE_BYTES).coerceAtLeast(0L)
                     ) return null
                     output.write(buffer, 0, read)
                 }
