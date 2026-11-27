@@ -60,6 +60,10 @@ object HotspotUtil {
         val pattern2 = Regex("""(?i)\b(?:devices?|dispositivos?|dispositif(?:s)?|ger[aä]te|clients?|clientes?|connected|conectados?)\s*[:=]?\s*(\d+)\b""")
         pattern2.find(fullText)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
 
+        // Several Android ROMs use the concise "1 connected" label in the hotspot tile.
+        Regex("(?i)\\b(\\d+)\\s+connected\\b").find(fullText)
+            ?.groupValues?.get(1)?.toIntOrNull()?.let { return it }
+
         // Pattern 3: "1 connected device"
         val pattern3 = Regex("""(?i)\b(\d+)\s+(?:connected\s+)?(?:devices?|dispositivos?|dispositif(?:s)?|ger[aä]te|clients?|clientes?)\b""")
         pattern3.find(fullText)?.groupValues?.get(1)?.toIntOrNull()?.let { return it }

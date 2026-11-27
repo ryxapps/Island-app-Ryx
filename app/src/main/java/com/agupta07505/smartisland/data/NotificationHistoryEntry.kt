@@ -26,9 +26,15 @@ data class NotificationHistoryEntry(
     val wasOpened: Boolean = false,
     val wasDismissed: Boolean = false,
     val wasSilent: Boolean = false,
-    val hasVibration: Boolean = false
+    val hasVibration: Boolean = false,
+    /** Small JPEG captured from notification picture/message metadata; stored as a bounded SQLite BLOB. */
+    val imageThumbnail: ByteArray? = null,
+    /** Explicit audio/video attachment delivered in notification MessagingStyle metadata. */
+    val mediaAttachment: ByteArray? = null,
+    val mediaMimeType: String? = null,
+    val mediaKind: String? = null
 ) {
-    fun toBackupJson(): JSONObject = JSONObject().apply {
+    fun toBackupJson(includeImageThumbnail: Boolean = true): JSONObject = JSONObject().apply {
         put("notificationKey", notificationKey)
         put("packageName", packageName)
         put("appName", appName)
@@ -44,6 +50,10 @@ data class NotificationHistoryEntry(
         put("wasDismissed", wasDismissed)
         put("wasSilent", wasSilent)
         put("hasVibration", hasVibration)
+        if (includeImageThumbnail) imageThumbnail?.let {
+            put("imageThumbnailBase64", android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP))
+        }
+        // Large audio/video payloads are intentionally SQLite-backup-only; JSON remains a light text export.
     }
 
     companion object {
@@ -55,6 +65,13 @@ data class NotificationHistoryEntry(
                 List(minOf(array.length(), 20)) { index -> array.optString(index) }
                     .filter { it.isNotBlank() }
             }.orEmpty()
+            val thumbnail = json.optString("imageThumbnailBase64")
+                .takeIf { it.isNotBlank() && it.length <= MAX_THUMBNAIL_BASE64_CHARS }
+                ?.let { encoded ->
+                    runCatching { android.util.Base64.decode(encoded, android.util.Base64.DEFAULT) }
+                        .getOrNull()
+                        ?.takeIf { it.isNotEmpty() && it.size <= MAX_THUMBNAIL_BYTES }
+                }
             return NotificationHistoryEntry(
                 notificationKey = key.take(512),
                 packageName = packageName.take(255),
@@ -70,9 +87,13 @@ data class NotificationHistoryEntry(
                 wasOpened = json.optBoolean("wasOpened", false),
                 wasDismissed = json.optBoolean("wasDismissed", false),
                 wasSilent = json.optBoolean("wasSilent", false),
-                hasVibration = json.optBoolean("hasVibration", false)
+                hasVibration = json.optBoolean("hasVibration", false),
+                imageThumbnail = thumbnail
             )
         }
+
+        private const val MAX_THUMBNAIL_BYTES = 48 * 1024
+        private const val MAX_THUMBNAIL_BASE64_CHARS = 4 * MAX_THUMBNAIL_BYTES / 3 + 16
     }
 }
 
@@ -80,4 +101,16 @@ data class NotificationHistoryAppSummary(
     val packageName: String,
     val appName: String,
     val count: Int
+)
+
+data class NotificationHistoryAttachment(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val kind: String
+)
+
+data class NotificationHistoryAttachmentInfo(
+    val mimeType: String,
+    val kind: String,
+    val sizeBytes: Long
 )

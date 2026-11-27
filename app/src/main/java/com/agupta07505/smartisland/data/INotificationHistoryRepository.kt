@@ -23,6 +23,8 @@ interface INotificationHistoryRepository {
     suspend fun getCount(query: String = "", packageName: String? = null): Int
     suspend fun getCountSince(postTimeMillis: Long): Int
     suspend fun getAppSummaries(): List<NotificationHistoryAppSummary>
+    suspend fun getStorageSizeBytes(): Long
+    suspend fun copyMediaAttachmentTo(id: Long, output: OutputStream): NotificationHistoryAttachmentInfo?
     suspend fun getBackupEntries(): List<NotificationHistoryEntry>
     suspend fun exportSqliteBackup(output: OutputStream): Int
     suspend fun inspectSqliteBackup(input: InputStream): Int?

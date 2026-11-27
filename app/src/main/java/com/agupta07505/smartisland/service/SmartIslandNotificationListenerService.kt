@@ -47,6 +47,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.agupta07505.smartisland.data.INotificationHistoryRepository
 import com.agupta07505.smartisland.data.INotificationRepository
 import com.agupta07505.smartisland.data.NotificationCaptureStatus
+import com.agupta07505.smartisland.data.shouldSaveNotificationHistoryEntry
 import com.agupta07505.smartisland.data.NotificationHistoryEntry
 import com.agupta07505.smartisland.data.SmartIslandCommand
 import com.agupta07505.smartisland.data.SmartIslandSettings
@@ -62,6 +63,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -443,6 +445,8 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
         pendingRemovals.clear()
         pendingSuppressionJobs.values.forEach { it.cancel() }
         pendingSuppressionJobs.clear()
+        historyImageCaptureJobs.values.forEach { it.cancel() }
+        historyImageCaptureJobs.clear()
         suppressedKeys.clear()
         iconCache.evictAll()
         smallIconCache.evictAll()
@@ -462,6 +466,7 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
 
     private fun alreadyShown(sbn: StatusBarNotification): Boolean = shownPostTimes[sbn.key] == sbn.postTime
     private val pendingSuppressionJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+    private val historyImageCaptureJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     private var countRefreshJob: Job? = null
     private val appLabels = ConcurrentHashMap<String, String>()
@@ -515,13 +520,16 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
     }
 
     /** Persist the raw notification event before island-only filters can discard silent or system notifications. */
-    private fun recordNotificationHistory(sbn: StatusBarNotification, rankingMap: RankingMap? = null) {
-        if (sbn.packageName == packageName) return
-        serviceScope.launch {
+    private fun recordNotificationHistory(sbn: StatusBarNotification, rankingMap: RankingMap? = null): Job? {
+        if (sbn.packageName == packageName) return null
+        return serviceScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runSuspendCatchingLogged(TAG, "Failed to record notification history") {
                 val settings = repository.settings.first()
-                if (!settings.enableNotificationHistory || sbn.packageName == packageName) return@runSuspendCatchingLogged
+                if (!settings.enableNotificationHistory) return@runSuspendCatchingLogged
                 NotificationCaptureStatus.onNotificationObserved(applicationContext)
+                if (!shouldSaveNotificationHistoryEntry(sbn.packageName, packageName, settings.historyExcludedPackages)) {
+                    return@runSuspendCatchingLogged
+                }
 
                 val notification = sbn.notification
                 val extras = notification.extras
@@ -536,20 +544,19 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
                     ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
                     ?: CallStyleExtras.callerName(notification)
                     ?: ""
-                val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-                    ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                    ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
                     ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
                     ?: extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()
                     ?: notification.tickerText?.toString()
-                    ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.lastOrNull()?.toString()
+                    ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n") { it?.toString().orEmpty() }
                     ?: ""
-                historyRepository.saveEntry(
-                    NotificationHistoryEntry(
+                val historyEntry = NotificationHistoryEntry(
                         notificationKey = sbn.key.take(512),
                         packageName = sbn.packageName.take(255),
                         appName = appLabelOf(sbn.packageName).take(512),
                         title = title.take(8_192),
-                        text = text.take(32_768),
+                        text = com.agupta07505.smartisland.util.NotificationHistoryText.extract(notification, text),
                         subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.take(8_192),
                         postTimeMillis = sbn.postTime.takeIf { it > 0L } ?: System.currentTimeMillis(),
                         category = notification.category,
@@ -559,7 +566,11 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
                         wasSilent = isSilentNotification(sbn, rankingMap),
                         hasVibration = notificationHasVibration(sbn, rankingMap)
                     )
-                )
+                historyRepository.saveEntry(historyEntry)
+
+                // The text row is committed first. Media apps often post the image URI a little
+                // later, so the bounded image retry runs independently while the notification is live.
+                scheduleHistoryImageCapture(sbn, historyEntry, text)
                 val now = System.currentTimeMillis()
                 if (now - lastHistoryCleanupTime > HISTORY_CLEANUP_INTERVAL_MS) {
                     lastHistoryCleanupTime = now
@@ -567,6 +578,87 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
                 }
             }
         }
+    }
+
+    private fun scheduleHistoryImageCapture(
+        sbn: StatusBarNotification,
+        entry: NotificationHistoryEntry,
+        shadeText: String
+    ) {
+        val notification = sbn.notification
+        if (!mediaReader.expectsMedia(notification, shadeText)) return
+
+        val key = sbn.key
+        historyImageCaptureJobs.remove(key)?.cancel()
+        val family = historyImageSourceFamily(sbn.packageName)
+        val delays = if (family != null || mediaReader.expectsHistoryAttachment(notification)) {
+            com.agupta07505.smartisland.util.PictureRetryPlan.DELAYS_MS
+        } else {
+            listOf(0L)
+        }
+        val job = serviceScope.launch(Dispatchers.IO) {
+            var failureReason = "no_image_attachment_metadata"
+            for (waitMs in delays) {
+                if (waitMs > 0L) delay(waitMs)
+                if (mediaReader.expectsHistoryAttachment(notification)) {
+                    val attachment = mediaReader.readHistoryAttachment(
+                        notification = notification,
+                        notificationUserId = sbn.userId,
+                        notificationPostedAtMs = sbn.postTime
+                    )
+                    if (attachment.bytes != null) {
+                        historyRepository.saveEntry(
+                            entry.copy(
+                                mediaAttachment = attachment.bytes,
+                                mediaMimeType = attachment.mimeType,
+                                mediaKind = attachment.kind
+                            )
+                        )
+                        if (family != null) logHistoryImageResult(family, sbn.userId, "${attachment.kind}_captured")
+                        return@launch
+                    }
+                    failureReason = attachment.reason ?: "media_attachment_unavailable"
+                }
+                if (mediaReader.expectsHistoryImage(notification, shadeText)) {
+                    val result = mediaReader.readHistoryImage(
+                        key = key,
+                        notification = notification,
+                        shadeText = shadeText,
+                        packageName = sbn.packageName,
+                        notificationUserId = sbn.userId,
+                        notificationPostedAtMs = sbn.postTime
+                    )
+                    val image = result.media?.still
+                    if (image != null) {
+                        val thumbnail = image.toNotificationHistoryThumbnail()
+                        if (thumbnail != null) {
+                            historyRepository.saveEntry(entry.copy(imageThumbnail = thumbnail))
+                            if (family != null) logHistoryImageResult(family, sbn.userId, "captured")
+                            return@launch
+                        }
+                        failureReason = "thumbnail_encode_failed"
+                    } else {
+                        failureReason = result.reason ?: "image_unavailable"
+                    }
+                }
+            }
+            if (family != null) logHistoryImageResult(family, sbn.userId, failureReason)
+        }
+        historyImageCaptureJobs[key] = job
+        job.invokeOnCompletion { historyImageCaptureJobs.remove(key, job) }
+    }
+
+    private fun historyImageSourceFamily(packageName: String): String? = when (packageName) {
+        "com.whatsapp", "com.whatsapp.w4b" -> "whatsapp"
+        "com.zhiliaoapp.musically", "com.zhiliaoapp.musically.go", "com.ss.android.ugc.trill" -> "tiktok"
+        else -> null
+    }
+
+    /** Diagnostic contains only source family and a reason code, never the contact, message, or content URI. */
+    private fun logHistoryImageResult(family: String, userId: Int, result: String) {
+        val message = "history_image app=$family user=$userId result=$result"
+        android.util.Log.i(HISTORY_IMAGE_CAPTURE_TAG, message)
+        com.agupta07505.smartisland.util.AppLogRecorder.i(HISTORY_IMAGE_CAPTURE_TAG, message)
     }
 
     private fun notificationHasVibration(sbn: StatusBarNotification, rankingMap: RankingMap? = null): Boolean {
@@ -595,7 +687,7 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         runCatchingLogged(TAG, "onNotificationPosted callback failed") {
         if (sbn.packageName == packageName) return@runCatchingLogged
-        recordNotificationHistory(sbn, rankingMap)
+        val historyRowSaveJob = recordNotificationHistory(sbn, rankingMap)
         scheduleCountRefresh()
 
         val notification = sbn.notification
@@ -680,6 +772,8 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
                     return@runSuspendCatchingLogged
                 }
 
+                // The event row is committed before island processing can render this notification.
+                historyRowSaveJob?.join()
                 android.util.Log.d(TAG, "Processing island-only async: key=${sbn.key}")
                 handleNotificationPosted(sbn, settings)
             }
@@ -698,6 +792,11 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
         traceStage(sbn, "SYSTEM-REMOVED", "reason=$reason(${removalReasonName(reason)}) onIsland=${notificationRepository.notifications.value.any { it.key == sbn.key }}")
 
         pendingRemovals.remove(sbn.key)?.cancel()
+        // Keep media retries briefly after a user click: opening a WhatsApp photo can download it to
+        // the profile's media folder, making the fallback readable while this notification is gone.
+        if (reason != REASON_LISTENER_CANCEL && reason != REASON_CLICK) {
+            historyImageCaptureJobs.remove(sbn.key)?.cancel()
+        }
         // Our own shade cancel keeps the island copy (and a cooldown release may re-handle it later).
         if (reason != REASON_LISTENER_CANCEL) callPostGuard.noteRemoved(sbn.key, sbn.postTime)
 
@@ -770,6 +869,7 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
         scheduleCountRefresh()
 
         pendingRemovals.remove(sbn.key)?.cancel()
+        historyImageCaptureJobs.remove(sbn.key)?.cancel()
         // Without a reason it cannot be told from our own shade cancel, so it is not recorded as a removal for the stale-post guard.
 
         val job = serviceScope.launch {
@@ -1677,10 +1777,16 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
         val hasOtherPendingNotification = notificationRepository.notifications.value.any {
             it.key != sbn.key && it.mode == IslandMode.Notification
         }
-        val hyperOsMessageShouldExpand = isHyperOsMessagingNotification && !isInitialSync && !repostOfShownPost &&
-            (isNewNotif || notificationContentChanged) &&
-            (settings.hyperOsMessagingExpansion == "regular" || hasOtherPendingNotification) &&
-            AppEventRules.mayAutoExpand(
+        val hyperOsMessageShouldExpand = com.agupta07505.smartisland.model.shouldHyperOsMessagingNotificationExpand(
+            hyperOsEnabled = settings.hyperOsIslandStyle,
+            isNotification = mode == IslandMode.Notification,
+            isMessaging = isHyperOsMessagingNotification,
+            isInitialSync = isInitialSync,
+            isRepost = repostOfShownPost,
+            contentChanged = isNewNotif || notificationContentChanged,
+            expansionMode = settings.hyperOsMessagingExpansion,
+            hasOtherPendingNotification = hasOtherPendingNotification,
+            appMayExpand = AppEventRules.mayAutoExpand(
                 globalAutoExpand = settings.autoExpandOnNotification,
                 noAutoExpandPackages = settings.noAutoExpandPackages,
                 autoExpandPackages = settings.autoExpandPackages,
@@ -1690,6 +1796,7 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
                 isLoud = !(mode == IslandMode.Notification && isSilentNotification(sbn)) ||
                     (conversation?.key?.let { it in settings.priorityNotificationConversations } == true)
             )
+        )
         noteShown(sbn)
         notificationRepository.postNotification(
             IslandNotification(
@@ -2545,6 +2652,41 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private fun Bitmap.toNotificationHistoryThumbnail(): ByteArray? {
+        val maxSide = 320
+        val scale = minOf(1f, maxSide.toFloat() / maxOf(width, height).coerceAtLeast(1))
+        var working = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                this,
+                (width * scale).toInt().coerceAtLeast(1),
+                (height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else this
+        try {
+            fun encode(bitmap: Bitmap, quality: Int): ByteArray = ByteArrayOutputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                output.toByteArray()
+            }
+
+            var bytes = encode(working, 72)
+            if (bytes.size > MAX_HISTORY_THUMBNAIL_BYTES) {
+                val smaller = Bitmap.createScaledBitmap(
+                    working,
+                    (working.width * 0.6f).toInt().coerceAtLeast(1),
+                    (working.height * 0.6f).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (working !== this && working !== smaller) working.recycle()
+                working = smaller
+                bytes = encode(working, 60)
+            }
+            return bytes.takeIf { it.isNotEmpty() && it.size <= MAX_HISTORY_THUMBNAIL_BYTES }
+        } finally {
+            if (working !== this && !working.isRecycled) working.recycle()
+        }
+    }
+
     /** Snapshot the latest sender photo exposed by MessagingStyle so it remains available in settings. */
     private fun loadConversationAvatar(sbn: StatusBarNotification): String? = runCatching {
         val style = androidx.core.app.NotificationCompat.MessagingStyle
@@ -2697,6 +2839,8 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val HISTORY_CLEANUP_INTERVAL_MS = 15 * 60 * 1000L
+        private const val MAX_HISTORY_THUMBNAIL_BYTES = 48 * 1024
+        private const val HISTORY_IMAGE_CAPTURE_TAG = "HistoryImageCapture"
         private const val RECORDING_WATCHDOG_INTERVAL_MS = 2_000L
         private const val SHOWN_POSTS_MAX = 400
         private const val COUNT_REFRESH_DEBOUNCE_MS = 150L

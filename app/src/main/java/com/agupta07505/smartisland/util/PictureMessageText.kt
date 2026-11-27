@@ -7,6 +7,9 @@
 
 package com.agupta07505.smartisland.util
 
+import java.text.Normalizer
+import java.util.Locale
+
 /** One chat message of a notification: its text and whether it carries a picture or sticker. */
 internal data class MessageLine(val text: String, val hasPicture: Boolean)
 
@@ -29,6 +32,8 @@ private val PICTURE_WORDS = setOf(
     "фото", "изображение", "стикер"
 )
 private val PICTURE_COUNT = Regex("^\\d+\\s+(new\\s+)?(photos|images|pictures|stickers|fotos|bilder|images)$")
+private val PICTURE_EVENT_WORD = Regex("\\b(photo|photos|picture|pictures|image|images|foto|fotos|imagen|imagenes|sticker|stickers|gif)\\b")
+private val PICTURE_EVENT_ACTION = Regex("\\b(sent|send|shared|received|forwarded|envio|enviaste|mand|recib|compart)\\w*\\b")
 
 /**
  * True when [text] is only the app's label for a picture ("Photo", "📷 Photo", "Sticker", "2 photos"), not real
@@ -41,6 +46,15 @@ internal fun isPictureLabel(text: String): Boolean {
         .lowercase()
     if (cleaned.isEmpty()) return true
     return cleaned in PICTURE_WORDS || PICTURE_COUNT.matches(cleaned)
+}
+
+/** Recognizes short chat notifications such as "David Joel sent a photo" without retaining their text in diagnostics. */
+internal fun isPictureEventLabel(text: String): Boolean {
+    if (text.length > 180) return false
+    val normalized = Normalizer.normalize(text, Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .lowercase(Locale.ROOT)
+    return PICTURE_EVENT_WORD.containsMatchIn(normalized) && PICTURE_EVENT_ACTION.containsMatchIn(normalized)
 }
 
 internal fun lastReaderLine(text: String): String =

@@ -67,4 +67,27 @@ class PictureFolderPickTest {
     fun brokenLinesAreIgnored() {
         assertEquals(0, PictureFolderPick.parse("garbage\n12|x", sticker = true).size)
     }
+
+    @Test
+    fun whatsappFallbackPicksOnlyARecentImageFromTheNotificationProfileFolder() {
+        val root = "/storage/emulated/10/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images"
+        val listing = listOf(
+            line(now - 20, now, now, "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/other.jpg"),
+            line(now - 10, now, now, "$root/Profile Pictures/avatar.jpg"),
+            line(now - 5, now, now, "$root/Sent/outgoing.jpg"),
+            line(now - 2, now, now, "$root/IMG-test.jpg")
+        ).joinToString("\n")
+
+        val picked = PictureFolderPick.pickWhatsAppImage(listing, root, posted, sticker = false)
+
+        assertEquals("$root/IMG-test.jpg", picked?.path)
+    }
+
+    @Test
+    fun whatsappFallbackRejectsMediaOutsideTheNotificationTimeWindow() {
+        val root = "/storage/emulated/10/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images"
+        val listing = line(now - 300, now, now, "$root/old.jpg")
+
+        assertNull(PictureFolderPick.pickWhatsAppImage(listing, root, posted, sticker = false))
+    }
 }

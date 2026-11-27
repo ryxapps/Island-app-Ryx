@@ -105,6 +105,8 @@ data class SmartIslandSettings(
     /** Keep Android notifications untouched while recording them; the floating island stays hidden. */
     val historyOnlyMode: Boolean = false,
     val notificationHistoryRetentionHours: Int = -1,
+    /** Apps whose future notification contents are omitted from the on-device history. */
+    val historyExcludedPackages: Set<String> = emptySet(),
     val showBluetoothBattery: Boolean = true,
     val enableBatteryMode: Boolean = true,
     val enableNotificationCooldown: Boolean = false,
@@ -366,7 +368,7 @@ data class SmartIslandSettings(
     val hapticStrength: String = HapticStrength.ID_NORMAL,
     /** Off hides the white pill (and its pull animation) and makes the Floating window swipe action do nothing. */
     val floatingWindowEnabled: Boolean = true,
-    /** [com.agupta07505.smartisland.model.FloatingWindowMode] id: Android's own freeform, or LMO Freeform. */
+    /** [com.agupta07505.smartisland.model.FloatingWindowMode] id: Android freeform, Android shell Bubble, or LMO Freeform. */
     val floatingWindowMode: String = com.agupta07505.smartisland.model.FloatingWindowMode.ID_SYSTEM,
     val gestureSensitivity: String = GestureSensitivity.ID_NORMAL,
     // Deny sets: an app in no set gets the default. Sound uses disabledSoundPackages.
@@ -558,6 +560,7 @@ data class SmartIslandSettings(
         settingsObj.put("detectTransfersBySpeed", detectTransfersBySpeed)
         settingsObj.put("enableNotificationHistory", enableNotificationHistory)
         settingsObj.put("notificationHistoryRetentionHours", notificationHistoryRetentionHours)
+        settingsObj.put("historyExcludedPackages", JSONArray().also { array -> historyExcludedPackages.forEach { array.put(it) } })
         settingsObj.put("showBluetoothBattery", showBluetoothBattery)
         settingsObj.put("enableBatteryMode", enableBatteryMode)
         settingsObj.put("enableNotificationCooldown", enableNotificationCooldown)
@@ -1066,6 +1069,8 @@ data class SmartIslandSettings(
                 enableNotificationHistory = obj.optBoolean("enableNotificationHistory", defaults.enableNotificationHistory),
                 notificationHistoryRetentionHours = obj.optInt("notificationHistoryRetentionHours", defaults.notificationHistoryRetentionHours)
                     .let { if (it == -1) -1 else it.coerceIn(1, 8760) },
+                historyExcludedPackages = safeStringSet("historyExcludedPackages", defaults.historyExcludedPackages)
+                    .filterTo(HashSet()) { it.isNotBlank() && it.length <= 255 },
                 showBluetoothBattery = obj.optBoolean("showBluetoothBattery", defaults.showBluetoothBattery),
                 enableBatteryMode = obj.optBoolean("enableBatteryMode", defaults.enableBatteryMode),
                 enableNotificationCooldown = obj.optBoolean("enableNotificationCooldown", defaults.enableNotificationCooldown),

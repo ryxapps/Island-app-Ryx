@@ -24,6 +24,13 @@ val hasReleaseSigning = signingStoreFile.isPresent &&
     signingKeyPassword.isPresent
 
 android {
+    packaging {
+        resources {
+            merges += "META-INF/services/kotlinx.coroutines.CoroutineExceptionHandler"
+            merges += "META-INF/services/kotlinx.coroutines.internal.MainDispatcherFactory"
+        }
+    }
+
     namespace = "com.agupta07505.smartisland"
     compileSdk = 36
 
@@ -32,8 +39,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 610 // v6.1.0
-        versionName = "6.1.0"
+        versionCode = 700 // v7.0.0
+        versionName = "7.0.0"
     }
 
     buildFeatures {
@@ -156,6 +163,8 @@ dependencies {
 
     debugImplementation(composeBom)
     debugImplementation("androidx.compose.ui:ui-tooling")
+    // Compose UI tests use kotlinx-coroutines-test's exception collector from the target APK classloader.
+    debugImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("io.mockk:mockk:1.13.10")

@@ -1289,6 +1289,7 @@ class SmartIslandOverlayService : AccessibilityService() {
                             onLaunchApp = { packageName -> launchApp(packageName) },
                             onAppAction = { packageName, action -> launchAppAction(packageName, action) },
                             onOpenFloatingWindow = { openCurrentNotificationInFloatingWindow() },
+                            onOpenBubble = { openCurrentNotificationInBubble() },
                             onOpenNotificationShade = {
                                 performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
                                 viewModel.collapse()
@@ -1888,6 +1889,13 @@ class SmartIslandOverlayService : AccessibilityService() {
                         true
                     } ?: false
                 }
+                // Preserve the original intent (including data and extras) for internal pages.
+                com.agupta07505.smartisland.model.FloatingWindowRoute.Bubble -> {
+                    runCatchingLogged(TAG, "Failed to open a page in a floating window") {
+                        startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK), systemFreeformBundle())
+                        true
+                    } ?: false
+                }
                 // LMO Freeform opens an activity by package and class, so the page's intent is resolved to its
                 // activity first.
                 com.agupta07505.smartisland.model.FloatingWindowRoute.Lmo -> {
@@ -1964,13 +1972,22 @@ class SmartIslandOverlayService : AccessibilityService() {
 
     private fun openAppInFloatingWindow(packageName: String) {
         val settings = viewModel.settings.value
-        val launched = when (com.agupta07505.smartisland.model.floatingWindowRoute(settings.floatingWindowEnabled, settings.floatingWindowMode)) {
+        val route = com.agupta07505.smartisland.model.floatingWindowRoute(settings.floatingWindowEnabled, settings.floatingWindowMode)
+        if (route == com.agupta07505.smartisland.model.FloatingWindowRoute.Bubble) {
+            openPackageInBubble(packageName) {
+                notificationRepository.removeNotificationsForPackage(packageName)
+                viewModel.collapse()
+            }
+            return
+        }
+        val launched = when (route) {
             com.agupta07505.smartisland.model.FloatingWindowRoute.Off -> {
                 Toast.makeText(this, getString(R.string.shortcut_floating_window_off), Toast.LENGTH_SHORT).show()
                 false
             }
             com.agupta07505.smartisland.model.FloatingWindowRoute.Lmo -> openPackageInLmoFreeform(packageName)
             com.agupta07505.smartisland.model.FloatingWindowRoute.System -> openPackageInSystemFreeform(packageName)
+            com.agupta07505.smartisland.model.FloatingWindowRoute.Bubble -> return
         }
         if (launched) notificationRepository.removeNotificationsForPackage(packageName)
         viewModel.collapse()
@@ -2054,6 +2071,10 @@ class SmartIslandOverlayService : AccessibilityService() {
             viewModel.settings.value.floatingWindowMode
         )
         if (route == com.agupta07505.smartisland.model.FloatingWindowRoute.Off) return
+        if (route == com.agupta07505.smartisland.model.FloatingWindowRoute.Bubble) {
+            openCurrentNotificationInBubble()
+            return
+        }
         // The card on screen: selectedIndex indexes the island's own list (filtered, priority-ordered), not the raw repository list.
         val notification = viewModel.currentShownNotification()
         if (notification != null) {
@@ -2069,6 +2090,52 @@ class SmartIslandOverlayService : AccessibilityService() {
             }
         }
         viewModel.collapse()
+    }
+
+    /** Opens the current notification's app through the privileged shell in Android's freeform windowing mode. */
+    private fun openCurrentNotificationInBubble() {
+        val notification = viewModel.currentShownNotification() ?: return
+        openPackageInBubble(notification.packageName) {
+            if (notification.mode == com.agupta07505.smartisland.model.IslandMode.Notification) {
+                notificationRepository.removeNotification(notification.key)
+                notificationRepository.sendCommand(SmartIslandCommand.CancelNotification(notification.key))
+            }
+            viewModel.collapse()
+        }
+    }
+
+    private fun openPackageInBubble(packageName: String, onLaunched: () -> Unit): Boolean {
+        if (!com.agupta07505.smartisland.util.ShizukuManager.isBinderAvailable() ||
+            !com.agupta07505.smartisland.util.ShizukuManager.hasPermission()
+        ) {
+            Toast.makeText(this, getString(R.string.bubble_shizuku_required), Toast.LENGTH_LONG).show()
+            return false
+        }
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val component = launchIntent?.component ?: launchIntent?.let { intent ->
+            runCatching {
+                packageManager.resolveActivity(intent, 0)?.activityInfo?.let {
+                    android.content.ComponentName(it.packageName, it.name)
+                }
+            }.getOrNull()
+        }
+        val command = component?.let(com.agupta07505.smartisland.util.FreeformBubbleCommand::forComponent)
+        if (command == null) {
+            Toast.makeText(this, getString(R.string.bubble_app_unavailable), Toast.LENGTH_SHORT).show()
+            return false
+        }
+
+        serviceScope.launch {
+            val result = com.agupta07505.smartisland.util.ShizukuManager.runShellCommand(command)
+            if (result.isSuccess) {
+                onLaunched()
+            } else {
+                android.util.Log.w(TAG, "Shizuku freeform launch failed", result.exceptionOrNull())
+                Toast.makeText(this@SmartIslandOverlayService, getString(R.string.bubble_launch_failed), Toast.LENGTH_LONG).show()
+            }
+        }
+        return true
     }
 
     private fun systemFreeformBundle(): android.os.Bundle {

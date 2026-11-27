@@ -17,6 +17,29 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NotificationHistoryPaginationTest {
     @Test
+    fun reportsDatabaseAndJournalBytesForStorageHealth() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val databaseName = "history-storage-${System.nanoTime()}.db"
+        val db = NotificationHistoryDbHelper(context, databaseName)
+        try {
+            db.insertEntry(
+                NotificationHistoryEntry(
+                    notificationKey = "storage-health",
+                    packageName = "example.app",
+                    appName = "Example",
+                    title = "A notification entry large enough to occupy database storage",
+                    text = "x".repeat(4_096),
+                    postTimeMillis = BASE_TIME_MILLIS
+                )
+            )
+            assertEquals(true, db.storageSizeBytes() > 0L)
+        } finally {
+            db.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
     fun pagesOverTwentyFiveThousandRows_keepFiltersAndConcurrentInsertsGapFree() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "history-pagination-${System.nanoTime()}.db"

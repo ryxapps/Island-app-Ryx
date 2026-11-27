@@ -27,6 +27,7 @@ internal class IslandCallbacks(
     private val onDismiss: State<() -> Unit>,
     private val onDismissAll: State<() -> Unit>,
     private val onOpenFloatingWindow: State<() -> Unit>,
+    private val onOpenBubble: State<() -> Unit>,
     private val onOpenNotificationShade: State<() -> Unit>,
     private val onOpenNotification: State<(IslandNotification) -> Unit>,
     private val onPageSelected: State<(Int) -> Unit>,
@@ -56,6 +57,7 @@ internal class IslandCallbacks(
     val currentOnDismiss: () -> Unit get() = onDismiss.value
     val currentOnDismissAll: () -> Unit get() = onDismissAll.value
     val currentOnOpenFloatingWindow: () -> Unit get() = onOpenFloatingWindow.value
+    val currentOnOpenBubble: () -> Unit get() = onOpenBubble.value
     val currentOnOpenNotificationShade: () -> Unit get() = onOpenNotificationShade.value
     val currentOnOpenNotification: (IslandNotification) -> Unit get() = onOpenNotification.value
     val currentOnPageSelected: (Int) -> Unit get() = onPageSelected.value
@@ -88,6 +90,7 @@ internal fun rememberIslandCallbacks(
     onDismissNotification: () -> Unit,
     onDismissAllNotifications: () -> Unit,
     onOpenFloatingWindow: () -> Unit,
+    onOpenBubble: () -> Unit,
     onOpenNotificationShade: () -> Unit,
     onOpenNotification: (IslandNotification) -> Unit,
     onPageSelected: (Int) -> Unit,
@@ -117,6 +120,7 @@ internal fun rememberIslandCallbacks(
     val onDismissState = rememberUpdatedState(onDismissNotification)
     val onDismissAllState = rememberUpdatedState(onDismissAllNotifications)
     val onOpenFloatingWindowState = rememberUpdatedState(onOpenFloatingWindow)
+    val onOpenBubbleState = rememberUpdatedState(onOpenBubble)
     val onOpenNotificationShadeState = rememberUpdatedState(onOpenNotificationShade)
     val onOpenNotificationState = rememberUpdatedState(onOpenNotification)
     val onPageSelectedState = rememberUpdatedState(onPageSelected)
@@ -147,6 +151,7 @@ internal fun rememberIslandCallbacks(
             onDismiss = onDismissState,
             onDismissAll = onDismissAllState,
             onOpenFloatingWindow = onOpenFloatingWindowState,
+            onOpenBubble = onOpenBubbleState,
             onOpenNotificationShade = onOpenNotificationShadeState,
             onOpenNotification = onOpenNotificationState,
             onPageSelected = onPageSelectedState,

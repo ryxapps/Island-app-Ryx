@@ -14,7 +14,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.StatFs
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -61,6 +65,8 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
@@ -89,6 +95,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -96,6 +103,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +111,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.content.FileProvider
 import androidx.compose.ui.res.stringResource
 import com.agupta07505.smartisland.R
 import com.agupta07505.smartisland.data.INotificationHistoryRepository
@@ -242,6 +251,7 @@ fun NotificationHistorySection(
     var totalHistoryCount by remember(resolvedHistoryRepo) { mutableStateOf(0) }
     var filteredHistoryCount by remember(resolvedHistoryRepo) { mutableStateOf(0) }
     var todayCount by remember(resolvedHistoryRepo) { mutableStateOf(0) }
+    var historyStorageBytes by remember(resolvedHistoryRepo) { mutableStateOf(0L) }
     var isLoadingPage by remember(resolvedHistoryRepo) { mutableStateOf(false) }
     var historyRefreshToken by remember(resolvedHistoryRepo) { mutableStateOf(0) }
     var loadedHistoryQuery by remember(resolvedHistoryRepo) { mutableStateOf<String?>(null) }
@@ -249,6 +259,7 @@ fun NotificationHistorySection(
     var showClearAllConfirm by rememberSaveable { mutableStateOf(false) }
     var showAppFilterDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteByAppDialog by rememberSaveable { mutableStateOf(false) }
+    var showHistoryPrivacyDialog by rememberSaveable { mutableStateOf(false) }
     var packageToDeleteConfirm by rememberSaveable(stateSaver = AppSummarySaver) {
         mutableStateOf<AppNotificationSummary?>(null)
     }
@@ -281,6 +292,7 @@ fun NotificationHistorySection(
             val newTotal = resolvedHistoryRepo.getCount()
             val newFilteredCount = resolvedHistoryRepo.getCount(searchQuery, selectedFilterPackage)
             val newTodayCount = resolvedHistoryRepo.getCountSince(todayStartMillis)
+            val newStorageBytes = resolvedHistoryRepo.getStorageSizeBytes()
             val newAppSummaries = resolvedHistoryRepo.getAppSummaries().map {
                 AppNotificationSummary(it.packageName, it.appName, it.count)
             }
@@ -292,6 +304,7 @@ fun NotificationHistorySection(
             totalHistoryCount = newTotal
             filteredHistoryCount = newFilteredCount
             todayCount = newTodayCount
+            historyStorageBytes = newStorageBytes
             appSummaries = newAppSummaries
             historyEntries = firstPage
             loadedHistoryQuery = searchQuery
@@ -481,6 +494,9 @@ fun NotificationHistorySection(
     }
 
     val groupedByDay = remember(historyEntries) { groupEntriesByDay(historyEntries) }
+    val availableStorageBytes = remember(context, historyRefreshToken) {
+        runCatching { StatFs(context.filesDir.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
+    }
 
     if (showClearAllConfirm) {
         AlertDialog(
@@ -536,6 +552,60 @@ fun NotificationHistorySection(
             dismissButton = {
                 TextButton(onClick = { packageToDeleteConfirm = null }) {
                     Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
+    }
+
+    if (showHistoryPrivacyDialog) {
+        val privacyApps = remember(appSummaries, settings.historyExcludedPackages) {
+            (appSummaries + settings.historyExcludedPackages.map { packageName ->
+                AppNotificationSummary(
+                    packageName = packageName,
+                    appName = appSummaries.firstOrNull { it.packageName == packageName }?.appName ?: packageName,
+                    count = appSummaries.firstOrNull { it.packageName == packageName }?.count ?: 0
+                )
+            }).distinctBy { it.packageName }.sortedBy { it.appName.lowercase(Locale.getDefault()) }
+        }
+        AlertDialog(
+            onDismissRequest = { showHistoryPrivacyDialog = false },
+            title = { Text(stringResource(R.string.history_privacy_title)) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(stringResource(R.string.history_privacy_desc), style = MaterialTheme.typography.bodySmall)
+                    privacyApps.forEach { app ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(app.appName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    stringResource(R.string.history_privacy_app_count, app.count),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = app.packageName in settings.historyExcludedPackages,
+                                enabled = repository != null,
+                                onCheckedChange = { excluded ->
+                                    val updated = if (excluded) settings.historyExcludedPackages + app.packageName
+                                    else settings.historyExcludedPackages - app.packageName
+                                    scope.launch { repository?.setHistoryExcludedPackages(updated) }
+                                }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHistoryPrivacyDialog = false }) {
+                    Text(stringResource(R.string.history_privacy_close))
                 }
             }
         )
@@ -765,6 +835,38 @@ fun NotificationHistorySection(
             }
         }
 
+        item(key = "history_privacy") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(stringResource(R.string.history_privacy_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            stringResource(R.string.history_privacy_summary, settings.historyExcludedPackages.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showHistoryPrivacyDialog = true },
+                        enabled = appSummaries.isNotEmpty() || settings.historyExcludedPackages.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(stringResource(R.string.history_privacy_manage), maxLines = 1)
+                    }
+                }
+            }
+        }
+
         item(key = "notification_history_backup") {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -806,6 +908,18 @@ fun NotificationHistorySection(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                    Text(
+                        stringResource(R.string.history_storage_usage, Formatter.formatFileSize(context, historyStorageBytes)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (availableStorageBytes < 100L * 1024L * 1024L) {
+                        Text(
+                            stringResource(R.string.history_storage_low_space, Formatter.formatFileSize(context, availableStorageBytes)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -1269,6 +1383,7 @@ fun NotificationHistorySection(
                     ) { entry ->
                         NotificationHistoryItemCard(
                             entry = entry,
+                            historyRepository = resolvedHistoryRepo,
                             onCardClick = { selectedEntryIdForDetails = entry.id },
                             onDelete = {
                                 scope.launch {
@@ -1349,12 +1464,21 @@ private fun parseNotificationHistoryBackupFile(jsonText: String): List<Notificat
 @Composable
 private fun NotificationHistoryItemCard(
     entry: NotificationHistoryEntry,
+    historyRepository: INotificationHistoryRepository,
     onCardClick: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
+    val mediaScope = rememberCoroutineScope()
     var isExpanded by remember { mutableStateOf(false) }
     val appIcon = rememberAppIcon(entry.packageName)
+    val historyImage by produceState<ImageBitmap?>(null, entry.id, entry.imageThumbnail) {
+        value = withContext(Dispatchers.IO) {
+            entry.imageThumbnail?.let { bytes ->
+                runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+            }
+        }
+    }
 
     val timeFormatted = remember(entry.postTimeMillis) {
         val sdf = SimpleDateFormat("h:mm a", Locale.getDefault())
@@ -1471,7 +1595,66 @@ private fun NotificationHistoryItemCard(
                 )
             }
 
-            if (entry.text.length > 120 || entry.title.length > 80) {
+            if (entry.mediaKind == "audio" || entry.mediaKind == "video") {
+                OutlinedButton(
+                    onClick = {
+                        mediaScope.launch {
+                            var outputFile: java.io.File? = null
+                            runCatching {
+                                val directory = java.io.File(context.cacheDir, "notification-history").apply { mkdirs() }
+                                directory.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 24 * 60 * 60 * 1000L }.forEach { it.delete() }
+                                val kind = entry.mediaKind ?: error("Tipo de adjunto desconocido")
+                                val mimeType = entry.mediaMimeType ?: "$kind/*"
+                                val extension = android.webkit.MimeTypeMap.getSingleton()
+                                    .getExtensionFromMimeType(mimeType)?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
+                                    ?: kind
+                                val file = java.io.File(directory, "history-${entry.id}.$extension").also { outputFile = it }
+                                val attachmentInfo = withContext(Dispatchers.IO) {
+                                    file.outputStream().buffered().use { output ->
+                                        historyRepository.copyMediaAttachmentTo(entry.id, output)
+                                    }
+                                } ?: error("Adjunto no disponible o supera el límite admitido")
+                                file.setLastModified(System.currentTimeMillis())
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.history-media", file)
+                                Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, attachmentInfo.mimeType)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                            }.onSuccess { intent ->
+                                runCatching { context.startActivity(Intent.createChooser(intent, "Abrir ${entry.mediaKind}")) }
+                                    .onFailure { Toast.makeText(context, "No hay una app compatible para abrir este archivo", Toast.LENGTH_SHORT).show() }
+                            }.onFailure {
+                                outputFile?.delete()
+                                Toast.makeText(context, "No se pudo preparar el archivo", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (entry.mediaKind == "audio") Icons.Rounded.MusicNote else Icons.Rounded.Movie,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (entry.mediaKind == "audio") "Abrir audio" else "Abrir video")
+                }
+            }
+
+            historyImage?.let { image ->
+                Image(
+                    bitmap = image,
+                    contentDescription = entry.title.ifBlank { entry.appName },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp)
+                        .aspectRatio(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+            }
+
+            if (entry.text.length > 120 || entry.text.count { it == '\n' } >= 3 || entry.title.length > 80 || historyImage != null) {
                 Text(
                     text = if (isExpanded) "Show less" else "Show more",
                     style = MaterialTheme.typography.labelSmall,

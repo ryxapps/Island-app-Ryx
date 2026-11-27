@@ -101,7 +101,9 @@ fun BackupRestoreSection(
                 val historyEntries = historyRepository.getBackupEntries()
                 val backup = JSONObject(settings.toJson(appVersion = BuildConfig.VERSION_NAME))
                 backup.put("notificationHistory", JSONArray().apply {
-                    historyEntries.forEach { put(it.toBackupJson()) }
+                    // Image BLOBs are preserved by the dedicated SQLite history backup. Keep
+                    // the all-settings JSON export bounded even for a very large history.
+                    historyEntries.forEach { put(it.toBackupJson(includeImageThumbnail = false)) }
                 })
                 val jsonString = backup.toString(2)
                 val outputStream = context.contentResolver.openOutputStream(uri)

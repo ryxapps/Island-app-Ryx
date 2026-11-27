@@ -124,6 +124,7 @@ internal fun executeSwipeAction(
     onToggle: () -> Unit,
     onOpenNotification: (IslandNotification) -> Unit,
     onOpenFloatingWindow: () -> Unit,
+    onOpenBubble: () -> Unit = {},
     onOpenNotificationShade: () -> Unit,
     onPageSelected: (Int) -> Unit,
     notificationsSize: Int,
@@ -153,6 +154,7 @@ internal fun executeSwipeAction(
             }
         }
         SwipeAction.FloatingWindow -> onOpenFloatingWindow()
+        SwipeAction.Bubble -> onOpenBubble()
         SwipeAction.NotificationShade -> onOpenNotificationShade()
         SwipeAction.NextPrevious, SwipeAction.NextNotification -> {
             if (onSwitchNotification != null) {

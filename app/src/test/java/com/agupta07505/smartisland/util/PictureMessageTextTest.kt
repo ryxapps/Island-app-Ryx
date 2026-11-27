@@ -53,6 +53,15 @@ class PictureMessageTextTest {
     }
 
     @Test
+    fun recognizesShortWhatsappStylePhotoEventsForLateImageCapture() {
+        assertTrue(isPictureEventLabel("📷 Envió una foto."))
+        assertTrue(isPictureEventLabel("David Joel sent a photo"))
+        assertTrue(isPictureEventLabel("Majo compartió una imagen"))
+        assertFalse(isPictureEventLabel("A photo from the trip was beautiful"))
+        assertFalse(isPictureEventLabel("I sent the address yesterday"))
+    }
+
+    @Test
     fun previewShowsTheLastNonBlankLine() {
         assertEquals("nice!", lastReaderLine("see you at 6\n nice! \n\n"))
         assertEquals("", lastReaderLine(""))

@@ -72,6 +72,17 @@ class NotificationHistoryRepository @Inject constructor(
         dbHelper.getAppSummaries()
     }
 
+    override suspend fun getStorageSizeBytes(): Long = withContext(Dispatchers.IO) {
+        dbHelper.storageSizeBytes()
+    }
+
+    override suspend fun copyMediaAttachmentTo(
+        id: Long,
+        output: java.io.OutputStream
+    ): NotificationHistoryAttachmentInfo? = withContext(Dispatchers.IO) {
+        dbHelper.copyMediaAttachmentTo(id, output)
+    }
+
     override suspend fun getBackupEntries(): List<NotificationHistoryEntry> = withContext(Dispatchers.IO) {
         dbHelper.getAllEntries(limit = INotificationHistoryRepository.MAX_BACKUP_ENTRIES)
     }
@@ -112,9 +123,23 @@ class NotificationHistoryRepository @Inject constructor(
         writeMutex.withLock {
             val id = dbHelper.insertEntry(entry)
             if (id > 0) {
-                val savedEntry = entry.copy(id = id)
-                // Keep enough recent rows for the history screen; older rows remain in SQLite and backups.
-                _history.value = (listOf(savedEntry) + _history.value).take(INotificationHistoryRepository.MAX_VISIBLE_ENTRIES)
+                val current = _history.value
+                val existingIndex = current.indexOfFirst {
+                    it.notificationKey == entry.notificationKey && it.postTimeMillis == entry.postTimeMillis
+                }
+                val savedEntry = entry.copy(
+                    id = id,
+                    imageThumbnail = entry.imageThumbnail ?: current.getOrNull(existingIndex)?.imageThumbnail,
+                    mediaAttachment = null,
+                    mediaMimeType = entry.mediaMimeType ?: current.getOrNull(existingIndex)?.mediaMimeType,
+                    mediaKind = entry.mediaKind ?: current.getOrNull(existingIndex)?.mediaKind
+                )
+                _history.value = if (existingIndex >= 0) {
+                    current.toMutableList().apply { this[existingIndex] = savedEntry }
+                } else {
+                    // Keep enough recent rows for the history screen; older rows remain in SQLite and backups.
+                    (listOf(savedEntry) + current).take(INotificationHistoryRepository.MAX_VISIBLE_ENTRIES)
+                }
             }
         }
     }
