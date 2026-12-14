@@ -42,7 +42,8 @@ class OrientationProfileTest {
         )
         val out = s.forOrientation(state)
         assertEquals(-350f, out.xOffset, 0.01f)
-        assertEquals(7f, out.yOffset, 0.01f)
+        // The cutout decides the side; the height is the saved offset of the circle, not the camera's.
+        assertEquals(12f, out.yOffset, 0.01f)
         assertEquals(26f, out.width, 0.01f)
         assertEquals(13f, out.cornerRadius, 0.01f)
         assertEquals(SmartIslandSettings.CIRCLE_POSITION_RIGHT, out.circlePosition)
@@ -58,7 +59,7 @@ class OrientationProfileTest {
             )
         )
         assertEquals(380f, out.xOffset, 0.01f)
-        assertEquals(187f, out.yOffset, 0.01f)
+        assertEquals(12f, out.yOffset, 0.01f)
         assertTrue(out.disabledEvents.contains("call"))
     }
 
@@ -76,7 +77,7 @@ class OrientationProfileTest {
             )
         )
         assertEquals(-345f, out.xOffset, 0.01f)
-        assertEquals(77f, out.yOffset, 0.01f)
+        assertEquals(2f, out.yOffset, 0.01f) // 12 (the saved offset) - 10
         // Never above the top edge.
         val high = s.copy(landscapeCircleYAdjust = -200f).forOrientation(
             OrientationState(isLandscape = true, screenWidthDp = 800f, camera = LandscapeCamera(-350f, 20f))
@@ -229,7 +230,7 @@ class OrientationProfileTest {
         )
         val idle = portrait.copy(landscapeCircleSize = 26f, landscapeCircleEdgeInset = 10f).forOrientation(state)
         assertEquals(-377f, idle.xOffset, 0.01f)
-        assertEquals(167f, idle.yOffset, 0.01f) // 360 / 2 - 26 / 2
+        assertEquals(12f, idle.yOffset, 0.01f) // the saved offset, not the middle of the edge
     }
 
     // Reverse landscape (display rotation 270): the authored profile is mirrored

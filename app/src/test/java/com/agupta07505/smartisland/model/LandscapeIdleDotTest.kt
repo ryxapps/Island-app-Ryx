@@ -63,9 +63,9 @@ class LandscapeIdleDotTest {
         val dot = idleDot(settings, cameraState)
         assertNotNull(dot)
         assertEquals(-350f, dot!!.centerXDp, 0.01f)
-        assertEquals(7f, dot.topDp, 0.01f)
+        assertEquals(12f, dot.topDp, 0.01f)
         assertEquals(26f, dot.sizeDp, 0.01f)
-        assertEquals(33f, dot.bottomDp, 0.01f)
+        assertEquals(38f, dot.bottomDp, 0.01f)
     }
 
     @Test

@@ -191,8 +191,9 @@ class SmartIslandSettingsTest {
         assertEquals(false, settings.enableSwipeActions)
         assertEquals("None", settings.swipeUpAction)
         assertEquals("Collapse", settings.swipeHoldUpAction)
-        assertEquals("PreviousEvent", settings.swipeLeftAction)
-        assertEquals("NextEvent", settings.swipeRightAction)
+        // The stored left / right actions are read as they are, without swapping them.
+        assertEquals("NextEvent", settings.swipeLeftAction)
+        assertEquals("PreviousEvent", settings.swipeRightAction)
         assertEquals(false, settings.enablePillSwipeActions)
         assertEquals("None", settings.pillSwipeUpAction)
         assertEquals("PlayPause", settings.pillSwipeLeftAction)

@@ -2284,7 +2284,8 @@ private fun StudioBottomNavigationBar(
         ) {
             Box(
                 modifier = Modifier
-                    .offset(x = indicatorOffset)
+                    // A state-backed offset reads in the layout phase, so the tab does not recompose while it slides.
+                    .offset { androidx.compose.ui.unit.IntOffset(indicatorOffset.roundToPx(), 0) }
                     .width(itemWidth)
                     .fillMaxSize()
                     .graphicsLayer {

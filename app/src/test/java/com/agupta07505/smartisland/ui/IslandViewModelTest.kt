@@ -990,14 +990,23 @@ class IslandViewModelTest {
     }
 
     @Test
-    fun tappingTheIdleCutoutWithACollapsedCardLeavesAtOnceOnTheExitSpring() = runTest {
+    fun tappingTheIdleCutoutWithACollapsedCardPlaysTheMergeThenLeavesOnTheExitSpring() = runTest {
         val settingsRepo = mockk<SmartIslandSettingsRepository>(relaxed = true)
         val notifRepo = SmartIslandNotificationRepository()
         val viewModel = IslandViewModel(settingsRepo, notifRepo)
         notifRepo.postNotification(music(playing = true))
         testDispatcher.scheduler.runCurrent()
+        val plan = com.agupta07505.smartisland.model.IdleCloseSequence.plan(
+            viewModel.settings.value.animationSpeed(viewModel.orientation.value.isLandscape)
+        )
 
+        // A collapsed island still plays the circle-to-pill merge first: the card stays for step 1.
         viewModel.onIdleDotTapped()
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(viewModel.idleClosing.value)
+        assertEquals(1, viewModel.visibleNotifications.value.size)
+
+        testDispatcher.scheduler.advanceTimeBy(plan.step1Ms + 20L)
         testDispatcher.scheduler.runCurrent()
         assertFalse(viewModel.idleClosing.value)
         assertTrue(viewModel.visibleNotifications.value.isEmpty())
