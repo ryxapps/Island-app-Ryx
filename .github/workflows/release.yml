@@ -48,8 +48,29 @@ jobs:
       - name: Make Gradle executable
         run: chmod +x ./gradlew
 
-      - name: Run JVM unit tests
-        run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Run JVM unit tests (retry transient dependency errors)
+        shell: bash
+        run: |
+          set -o pipefail
+          attempt=1
+          while [ "$attempt" -le 5 ]; do
+            log_file="$(mktemp)"
+            if ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$log_file"; then
+              rm -f "$log_file"
+              exit 0
+            else
+              result=$?
+            fi
+            if [ "$attempt" -lt 5 ] && grep -Eiq 'Received status code (5[0-9]{2}|429)|HTTP response code: (5[0-9]{2}|429)|Too Many Requests|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-out|Could not install Gradle distribution|Could not download Gradle distribution|services\.gradle\.org/distributions/gradle-.*-bin\.zip' "$log_file"; then
+              echo "Transient dependency server error; retrying Gradle (attempt $((attempt + 1)) of 5)."
+              rm -f "$log_file"
+              sleep $((attempt * 30))
+              attempt=$((attempt + 1))
+              continue
+            fi
+            rm -f "$log_file"
+            exit "$result"
+          done
 
       - name: Run Android instrumentation tests
         uses: reactivecircus/android-emulator-runner@v2
@@ -81,12 +102,12 @@ jobs:
             echo "SIGNING_KEY_ALIAS=$KEY_ALIAS"
           } >> "$GITHUB_ENV"
 
-      - name: Build and lint APK
+      - name: Build and lint APK (retry transient dependency errors)
         shell: bash
         run: |
           set -o pipefail
           attempt=1
-          while [ "$attempt" -le 3 ]; do
+          while [ "$attempt" -le 5 ]; do
             log_file="$(mktemp)"
             if ./gradlew --no-daemon :app:lintRelease :app:assembleRelease 2>&1 | tee "$log_file"; then
               rm -f "$log_file"
@@ -94,10 +115,10 @@ jobs:
             else
               result=$?
             fi
-            if [ "$attempt" -lt 3 ] && grep -Eiq 'Received status code 5[0-9]{2}|HTTP response code: 5[0-9]{2}|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-out|Could not install Gradle distribution|Could not download Gradle distribution|services\.gradle\.org/distributions/gradle-.*-bin\.zip' "$log_file"; then
-              echo "Transient dependency server error; retrying Gradle (attempt $((attempt + 1)) of 3)."
+            if [ "$attempt" -lt 5 ] && grep -Eiq 'Received status code (5[0-9]{2}|429)|HTTP response code: (5[0-9]{2}|429)|Too Many Requests|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-out|Could not install Gradle distribution|Could not download Gradle distribution|services\.gradle\.org/distributions/gradle-.*-bin\.zip' "$log_file"; then
+              echo "Transient dependency server error; retrying Gradle (attempt $((attempt + 1)) of 5)."
               rm -f "$log_file"
-              sleep $((attempt * 15))
+              sleep $((attempt * 30))
               attempt=$((attempt + 1))
               continue
             fi
