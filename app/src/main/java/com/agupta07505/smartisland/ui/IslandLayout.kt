@@ -45,6 +45,8 @@ import androidx.compose.runtime.getValue
  * small enough for the dex register limit (a 299-register method made D8 emit invalid bytecode). */
 internal class IslandLayout(
     val miniPillWidth: Dp,
+    /** The collapsed main pill's width at rest (the HyperOS capsule can be wider than [miniPillWidth]). */
+    val mainWidth: Dp,
     val circleSize: Dp,
     val compactGap: Dp,
     val compactShapes: List<CompactNotificationShape>,
@@ -123,6 +125,7 @@ internal fun CollapsedContentLayer(
     layout: IslandLayout,
     fade: CollapsedContentFade,
     activeMode: IslandMode,
+    activeNotifications: List<IslandNotification>,
     settings: SmartIslandSettings,
     ui: IslandInteractionState,
     animSpeed: com.agupta07505.smartisland.util.AnimationSpeed,
@@ -131,12 +134,13 @@ internal fun CollapsedContentLayer(
     modifier: Modifier = Modifier
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val maxSlidePx = with(density) { pillContentMaxSlideDp(settings.width).dp.toPx() }
+    val maxSlidePx = with(density) { pillContentMaxSlideDp(ISLAND_CAPSULE_WIDTH_DP).dp.toPx() }
+    val enterOffsetPx = minOf(maxSlidePx, with(density) { PILL_ENTER_MAX_OFFSET_DP.dp.toPx() })
     // With no card on the island the cutout can show the idle widgets (null when they are off or not due).
     val shownMode = fade.notification?.mode ?: activeMode
     val hyperOsIdleCircle = layout.hyperOsStyle && shownMode == IslandMode.Empty
     val idleFrame = if (hyperOsIdleCircle) null else rememberIdleWidgetFrame(settings, noCard = shownMode == IslandMode.Empty, ui = ui, suppressed = idleSuppressed)
-    // A different card is now in the pill. If a swipe asked for it, bring it in from the far side.
+    // A different card is now in the pill. If a swipe asked for it, ease it in with a small, margin-safe offset.
     val shownKey = fade.notification?.key ?: idleFrame?.kind?.id
     // The pill's tap handling and the widget island read the frame from here (no second copy of the widget data and rotation).
     androidx.compose.runtime.SideEffect { ui.idleFrameNow = idleFrame }
@@ -161,7 +165,9 @@ internal fun CollapsedContentLayer(
             com.agupta07505.smartisland.model.PillEnterStep.Start -> Unit
         }
         // The new card starts on the side opposite to the swipe and slides to the middle.
-        val from = sign * maxSlidePx * PILL_ENTER_DISTANCE_FRACTION
+        // The collapsed pill has narrow edge insets; a full-width slide pushes glyphs beyond them during swaps.
+        // Keep the arrival motion subtle so every notification enters inside the established content margins.
+        val from = sign * enterOffsetPx
         ui.pendingEnterSign = 0
         ui.pillContentDragX = 0f
         ui.pillEnter.snapTo(from)
@@ -179,20 +185,21 @@ internal fun CollapsedContentLayer(
             // While the pill stretches or shrinks the content is laid out at the shell's width, so it grows and shrinks with it.
             // Otherwise (expanding, collapsing, hidden) it keeps the settled width.
             .layout { measurable, constraints ->
-                val settled = settings.width.dp.roundToPx()
+                val settled = layout.mainWidth.roundToPx()
                 val follow = layout.expandProgress <= 0.001f && !layout.isHiding
                 val w = if (follow) layout.width.roundToPx().coerceAtLeast(0) else settled
-                val h = settings.height.dp.roundToPx()
+                val h = ISLAND_CAPSULE_HEIGHT_DP.dp.roundToPx()
                 val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
                 this.layout(w, h) { placeable.place(0, 0) }
             }
             .graphicsLayer {
-                val slide = ui.pillContentDragX + ui.pillEnter.value
-                translationX = slide
+                // The shell follows the swipe; keep its inner content inside the pill's edge insets on both sides.
+                translationX = (ui.pillContentDragX + ui.pillEnter.value)
+                    .coerceIn(-enterOffsetPx, enterOffsetPx)
                 // The card that just arrived eases in (a short slide and a light fade-up) instead of popping in at full strength
                 // off to one side. The old content leaving is the swap itself; it is never faded.
-                val enterShare = if (maxSlidePx > 0f) {
-                    (kotlin.math.abs(ui.pillEnter.value) / (maxSlidePx * PILL_ENTER_DISTANCE_FRACTION)).coerceIn(0f, 1f)
+                val enterShare = if (enterOffsetPx > 0f) {
+                    (kotlin.math.abs(ui.pillEnter.value) / enterOffsetPx).coerceIn(0f, 1f)
                 } else 0f
                 alpha = layout.collapsedAlpha * fade.factor * (1f - PILL_ENTER_FADE * enterShare) * (1f - ui.chimeShow.value)
             }
@@ -202,6 +209,8 @@ internal fun CollapsedContentLayer(
             notification = fade.notification,
             collapsedAlpha = layout.collapsedAlpha,
             settings = settings,
+            notificationCount = activeNotifications.size,
+            appNotifications = activeNotifications,
             idleWidget = idleFrame
         )
     }
@@ -211,8 +220,8 @@ internal fun pillContentMaxSlideDp(pillWidthDp: Float): Float = (pillWidthDp * 0
 
 internal const val CARD_ENTER_STIFFNESS = 380f
 
-/** How far the incoming card starts from the middle, as a share of the content's full slide range. */
-internal const val PILL_ENTER_DISTANCE_FRACTION = 0.6f
+/** Maximum horizontal offset for an incoming compact notification, small enough to preserve the pill's edge inset. */
+internal const val PILL_ENTER_MAX_OFFSET_DP = 6f
 
 /** How much of its opacity the incoming card starts without (0 = no fade). */
 internal const val PILL_ENTER_FADE = 0.35f
@@ -226,6 +235,8 @@ internal const val PILL_STRETCH_STIFFNESS = 420f
 
 /** Arrival pulse of the collapsed pill: +12.5 % width (of the with-content width), out fast, back soft. The height does not change. */
 internal const val PILL_PULSE_WIDTH_FRACTION = 0.125f
+internal const val ISLAND_CAPSULE_WIDTH_DP = 360f
+internal const val ISLAND_CAPSULE_HEIGHT_DP = 35f
 internal const val PILL_PULSE_OUT_STIFFNESS = 600f
 internal const val PILL_PULSE_BACK_STIFFNESS = 380f
 
@@ -259,6 +270,9 @@ internal fun rememberIslandLayout(
      * stays until it is over.
      */
     idleClosing: Boolean = false,
+    idleLeaving: Boolean = false,
+    /** Keep the stored island as a centred circle and animate it back to a capsule when its cards return. */
+    isSavedCircle: Boolean = false,
     /** The expanded island is the app-shortcuts launcher: its window sits a little higher. */
     launcherOpen: Boolean = false,
     context: android.content.Context,
@@ -275,13 +289,17 @@ internal fun rememberIslandLayout(
     /** The widget island is open or still shrinking into the cutout: a card arriving does not pulse the cutout. */
     holdArrivalPulse: Boolean = false
 ): IslandLayout {
-    val expandedWidth = calculateExpandedWidth(
+    val requestedCapsuleWidth = com.agupta07505.smartisland.ui.glass.LocalExpansionCapsuleWidthDp.current
+    val adaptiveExpandedWidth = calculateExpandedWidth(
         isLandscape = isLandscape,
         screenWidthDp = configuration.screenWidthDp.toFloat(),
         screenHeightDp = configuration.screenHeightDp.toFloat(),
         pickerSideBySide = pickerSideBySide,
         splitCardWidthDp = if (splitCardWidthDp > 0f) splitCardWidthDp else null
-    ).dp
+    )
+    val expandedWidth = if (!settings.hyperOsIslandStyle && !pickerSideBySide && requestedCapsuleWidth > 0f) {
+        requestedCapsuleWidth.coerceAtMost((configuration.screenWidthDp - 24).coerceAtLeast(112).toFloat()).dp
+    } else adaptiveExpandedWidth.dp
     val singleExpandedWidth = calculateExpandedWidth(
         isLandscape = isLandscape,
         screenWidthDp = configuration.screenWidthDp.toFloat(),
@@ -316,6 +334,17 @@ internal fun rememberIslandLayout(
     val alphaMs = animSpeed.durationMs(if (isLandscape) 280 else 220)
     val compactGap = COMPACT_INDICATOR_GAP_DP.dp
     val miniPillWidth = settings.width.dp
+    val capsuleRestHeight = ISLAND_CAPSULE_HEIGHT_DP.dp
+    val detectedCutout = remember(context, configuration) {
+        com.agupta07505.smartisland.util.CameraCutoutDetector.detect(context)
+    }
+    val followsHardwareCutout = detectedCutout.hasHardwareCutout && !isLandscape
+    val islandXOffset = when {
+        isLandscape -> 0f.dp
+        followsHardwareCutout -> detectedCutout.xOffsetDp.dp
+        else -> settings.xOffset.dp
+    }
+    val islandYOffset = if (followsHardwareCutout) detectedCutout.yOffsetDp else settings.yOffset
     val circleSize = com.agupta07505.smartisland.data.collapsedCompanionSizeDp(settings).dp
     val cutoutCards = com.agupta07505.smartisland.model.cutoutCardCount(notifications, expanded, safeIndex)
     val compactShapes = compactNotificationShapes(cutoutCards, expanded)
@@ -334,30 +363,51 @@ internal fun rememberIslandLayout(
     val hyperOsIdleCircleWidth = settings.height.dp
     val hyperOsEventCapsuleWidth = maxOf(settings.width.dp, 164.dp).coerceAtMost((screenWidth - 24.dp).coerceAtLeast(hyperOsIdleCircleWidth))
     val hyperOsMessageCapsuleWidth = maxOf(settings.width.dp, 220.dp).coerceAtMost((screenWidth - 24.dp).coerceAtLeast(hyperOsIdleCircleWidth))
-    val collapsedWidthTarget = if (!hyperOsStyle) settings.width.dp else when {
-        collapsedMode == IslandMode.Empty -> hyperOsIdleCircleWidth
-        hyperOsMessagingCapsule -> hyperOsMessageCapsuleWidth
-        hyperOsActivityCapsule -> hyperOsEventCapsuleWidth
-        else -> settings.width.dp
+    val collapsedWidthTarget = if (hyperOsStyle) {
+        when {
+            // Nothing on the island: the small idle circle, not a full-width empty capsule.
+            collapsedMode == IslandMode.Empty -> hyperOsIdleCircleWidth
+            else -> ISLAND_CAPSULE_WIDTH_DP.dp.coerceAtMost(screenWidth)
+        }
+    } else {
+        ISLAND_CAPSULE_WIDTH_DP.dp.coerceAtMost(screenWidth)
     }
-    val hasCompanion = hasSecondaryCutout(cutoutCards, settings.enableNotchMode)
-    val isCircleLeft = settings.circlePosition == SmartIslandSettings.CIRCLE_POSITION_LEFT
+    // Multiple active cards are represented by the in-capsule count indicator; there is no detached companion bubble.
+    val hasCompanion = false
+    val isCircleLeft = false
     val collapsedGroupWidth = collapsedWidthTarget + if (hasCompanion) compactGap + circleSize else 0.dp
 
-    val desiredMainLeft = screenCenter + settings.xOffset.dp - collapsedWidthTarget / 2f
+    // Centre the compact pill and its companion circle as one island group. Centre-only pill positioning leaves
+    // the circle hanging over the status icons whenever it sits on the right.
+    val companionHalfWidth = if (hasCompanion) (compactGap + circleSize) / 2f else 0.dp
+    // HyperOS style mirrors the camera cutout: the pill itself stays fixed under the camera (portrait). The companion
+    // circle hangs beside it at the screen edge instead of pushing the pill off the cutout.
+    val desiredMainLeft = if (hyperOsStyle && !isLandscape) {
+        // No companion shift: the pill keeps the camera cutout (the Positions offset still moves it by hand).
+        screenCenter + islandXOffset - collapsedWidthTarget / 2f
+    } else {
+        screenCenter + islandXOffset - collapsedWidthTarget / 2f + when {
+            !hasCompanion -> 0.dp
+            isCircleLeft -> companionHalfWidth
+            else -> -companionHalfWidth
+        }
+    }
     // Landscape: the cutout may touch the screen edge (the camera sits right at it); elsewhere keep a margin.
     val edgeMargin = if (isLandscape && !settings.enableNotchMode) 0.dp else compactGap
     val (minMainLeft, maxMainLeft) = when {
         !hasCompanion -> edgeMargin to (screenWidth - edgeMargin - collapsedWidthTarget).coerceAtLeast(edgeMargin)
+        // HyperOS: the pill keeps the cutout, only the circle is clamped to the edge.
+        hyperOsStyle && !isLandscape -> edgeMargin to (screenWidth - edgeMargin - collapsedWidthTarget).coerceAtLeast(edgeMargin)
         isCircleLeft -> (edgeMargin + circleSize + compactGap) to (screenWidth - edgeMargin - collapsedWidthTarget).coerceAtLeast(edgeMargin + circleSize + compactGap)
         else -> edgeMargin to (screenWidth - edgeMargin - collapsedGroupWidth).coerceAtLeast(edgeMargin)
     }
     val collapsedMainLeft = desiredMainLeft.coerceIn(minMainLeft, maxMainLeft)
     val mainCenter = collapsedMainLeft + collapsedWidthTarget / 2f
     val circleLeft = if (isCircleLeft) {
-        collapsedMainLeft - compactGap - circleSize
+        (collapsedMainLeft - compactGap - circleSize).coerceAtLeast(edgeMargin)
     } else {
-        collapsedMainLeft + collapsedWidthTarget + compactGap
+        (collapsedMainLeft + collapsedWidthTarget + compactGap)
+            .coerceAtMost((screenWidth - edgeMargin - circleSize).coerceAtLeast(edgeMargin))
     }
     val circleCenter = circleLeft + circleSize / 2f
     val groupStart = if (isCircleLeft && hasCompanion) circleLeft else collapsedMainLeft
@@ -365,8 +415,14 @@ internal fun rememberIslandLayout(
     val groupCenter = (groupStart + groupEnd) / 2f
 
     val collapsedMainOffset = if (settings.enableNotchMode) {
-        settings.xOffset.dp
-    } else if (isFullWidth) {
+        islandXOffset
+    } else if (isFullWidth || expanded) {
+        // The expanded overlay spans the screen, so centre the pill and its helper circle as one group.
+        // Centre-only alignment leaves the whole island shifted toward whichever side holds the circle.
+        mainCenter - groupCenter
+    } else if (hyperOsStyle && !isLandscape) {
+        // The frame's centre line is the expanded card's centre: in HyperOS the pill sits on the camera cutout,
+        // not on the centre of the pill + companion group (that shifted the pill by half the group).
         mainCenter - screenCenter
     } else {
         mainCenter - groupCenter
@@ -378,7 +434,7 @@ internal fun rememberIslandLayout(
         if (landscapeHeight > 0f) landscapeHeight else statusBarHeight
     }
     val baseExpandedTopOffset = calculateExpandedTopOffset(
-        enableNotchMode = settings.enableNotchMode,
+        enableNotchMode = settings.enableNotchMode || followsHardwareCutout,
         hasCompanion = hasCompanion,
         statusBarHeightDp = topBarHeight,
         notchHeightDp = com.agupta07505.smartisland.data.collapsedCompanionSizeDp(settings),
@@ -399,8 +455,8 @@ internal fun rememberIslandLayout(
             cardRightDp = cardRight.value,
             gapDp = COMPACT_INDICATOR_GAP_DP.toFloat()
         )
-        val pillBottomDp = collapsedTopShiftDp(isLandscape, settings.enableNotchMode, settings.yOffset) +
-            maxOf(settings.height.toFloat(), if (hasCompanion) circleSize.value else 0f)
+        val pillBottomDp = collapsedTopShiftDp(isLandscape, settings.enableNotchMode || followsHardwareCutout, islandYOffset) +
+            maxOf(capsuleRestHeight.value, if (hasCompanion) circleSize.value else 0f)
         landscapeExpandedTopDp(
             pillOverlapsCard = pillOverlapsCard,
             baseDp = baseExpandedTopOffset,
@@ -431,8 +487,9 @@ internal fun rememberIslandLayout(
         label = "hidingAlpha"
     )
     val pillBackgroundColor = if (hyperOsStyle) {
-        when (settings.hyperOsIslandDesign) {
-            "accent" -> Color(settings.hyperOsIslandColor)
+        when {
+            settings.hyperOsAccentDesign -> Color(settings.hyperOsIslandColor)
+            settings.hyperOsLightDesign -> Color(0xFFF1F2F6)
             else -> Color(0xFF111318)
         }
     } else Color(settings.pillColor)
@@ -508,9 +565,23 @@ internal fun rememberIslandLayout(
         )
     } else {
         transition.animateDp(transitionSpec = { if (initialState == targetState) stretchSpec else if (!targetState && collapseOnPill) collapseWidthSpec else sizeSpec }, label = "islandWidth") {
-            if (it) expandedWidth else settings.width.dp
+            if (it) expandedWidth else collapsedWidthTarget
         }
     }
+    val saveCircleTarget = idleClosing || idleLeaving || isSavedCircle
+    val saveCircleMorph = animateFloatAsState(
+        targetValue = if (saveCircleTarget) 1f else 0f,
+        animationSpec = if (saveCircleTarget) {
+            // HyperOS uses a quick spring with a light overshoot as the expanded shell lands in the save circle.
+            spring(
+                dampingRatio = if (hyperOsStyle) 0.62f else 0.78f,
+                stiffness = animSpeed.stiffness(if (hyperOsStyle) 560f else 440f)
+            )
+        } else {
+            spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = animSpeed.stiffness(520f))
+        },
+        label = "islandSaveCircleMorph"
+    )
     // The height of an island that STAYS expanded (another card is swiped in, a text opens, a step finishes).
     val heightFollowSpec = spring<androidx.compose.ui.unit.Dp>(
         dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
@@ -532,15 +603,22 @@ internal fun rememberIslandLayout(
         else if (!targetState && collapseOnPill) collapseSettleSpec
         else heightSpec
     }, label = "islandHeight") {
-        if (it) expandedHeight else settings.height.dp
+        if (it) expandedHeight else capsuleRestHeight
     }
     // Landscape only: lowers the collapsed cutouts inside a window that starts at the screen top.
-    val collapsedTopShift = collapsedTopShiftDp(isLandscape, settings.enableNotchMode, settings.yOffset).dp
+    val collapsedTopShift = collapsedTopShiftDp(isLandscape, settings.enableNotchMode || followsHardwareCutout, islandYOffset).dp
     val topShiftState = transition.animateDp(transitionSpec = { if (initialState == targetState) settleOrSnap else sizeSpec }, label = "islandTopShift") {
         if (it) 0.dp else collapsedTopShift
     }
     val radiusState = transition.animateDp(transitionSpec = { if (initialState == targetState) settleOrSnap else if (!targetState && collapseOnPill) collapseSettleSpec else sizeSpec }, label = "islandRadius") {
         if (it) 34.dp else settings.cornerRadius.dp
+    }
+    val saveCircleRadiusState = remember(radiusState, saveCircleMorph, circleSize, capsuleRestHeight) {
+        derivedStateOf {
+            val regularRadius = radiusState.value.value
+            val circleRadius = minOf(circleSize.value, capsuleRestHeight.value) / 2f
+            (regularRadius + (circleRadius - regularRadius) * saveCircleMorph.value).coerceAtLeast(0f).dp
+        }
     }
 
     // Expanding: the collapsed content leaves quickly while the card grows, then the card content
@@ -627,7 +705,7 @@ internal fun rememberIslandLayout(
 
     // The island grows around the pill's centre instead of sliding to the card's centre. The frame's centre line is the
     // expanded card's centre (offset 0), so the pill's centre is `collapsedMainOffset`.
-    val pillHeightNow = settings.height.toFloat()
+    val pillHeightNow = capsuleRestHeight.value
     val originX: () -> Dp = {
         val size = widthState.value.coerceAtLeast(0.dp).value
         val growStartX = ExpandOrigin.start(
@@ -671,12 +749,17 @@ internal fun rememberIslandLayout(
         pulse.animateTo(0f, spring(dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy, stiffness = animSpeed.stiffness(PILL_PULSE_BACK_STIFFNESS)))
     }
     LaunchedEffect(expanded, holdArrivalPulse) { if (expanded || holdArrivalPulse) pulse.snapTo(0f) }
-    val pulseWidthState = remember(widthState, pulse, settings.width) {
-        derivedStateOf { widthState.value + (settings.width * PILL_PULSE_WIDTH_FRACTION * pulse.value).dp }
+    val pulseWidthState = remember(widthState, saveCircleMorph, circleSize) {
+        derivedStateOf {
+            val regularWidth = widthState.value.value
+            val circleWidth = circleSize.value
+            (regularWidth + (circleWidth - regularWidth) * saveCircleMorph.value).coerceAtLeast(0f).dp
+        }
     }
 
     return IslandLayout(
         miniPillWidth = miniPillWidth,
+        mainWidth = if (saveCircleTarget && !expanded) circleSize else collapsedWidthTarget,
         circleSize = circleSize,
         compactGap = compactGap,
         compactShapes = compactShapes,
@@ -700,7 +783,7 @@ internal fun rememberIslandLayout(
         pickerEdgeFraction = pickerEdgeFraction,
         widthState = pulseWidthState,
         heightState = heightState,
-        radiusState = radiusState,
+        radiusState = saveCircleRadiusState,
         topShiftState = topShiftState,
         collapsedAlphaState = collapsedAlphaState,
         expandedAlphaState = expandedAlphaState,

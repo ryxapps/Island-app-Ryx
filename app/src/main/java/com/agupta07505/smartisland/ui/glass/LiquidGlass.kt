@@ -67,6 +67,17 @@ fun Modifier.glassEdge(shape: Shape, glass: Boolean, dark: Boolean): Modifier {
             // A white inner rim defines cards over dark and heavily tinted wallpapers.
             drawOutline(outline, color = Color.White.copy(alpha = 0.16f), style = Stroke(width = 0.8.dp.toPx()))
         }
+        // Refraction: glass bends the light at its thick edge, so just inside the rim there is a soft bright band that is
+        // strongest at the top and a fainter one that gathers along the bottom (the HyperOS 4 liquid-glass edge).
+        drawOutline(
+            outline,
+            brush = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (dark) 0.14f else 0.34f),
+                0.5f to Color.Transparent,
+                1f to Color.White.copy(alpha = if (dark) 0.07f else 0.18f)
+            ),
+            style = Stroke(width = 2.dp.toPx())
+        )
         // Glare: the light streak along the top that the kit's shader puts on the surface normal facing the light.
         val glareHeight = 56.dp.toPx().coerceAtMost(size.height)
         if (glareHeight > 0f) {

@@ -256,6 +256,10 @@ internal fun buildSettingsSearchIndex(str: (Int) -> String): List<SettingsSearch
         listOf("hide", "idle", "inactive", "timeout", "pill")
     )
     npToggle(
+        "sticky_island", R.string.toggle_sticky_island_title, R.string.toggle_sticky_island_desc,
+        listOf("sticky", "stay", "expanded", "pin", "notification", "circle", "fija", "mantener")
+    )
+    npToggle(
         "bluetooth_battery", R.string.toggle_bluetooth_battery_title, R.string.toggle_bluetooth_battery_desc,
         listOf("earbuds", "headphones", "airpods", "bluetooth", "battery level")
     )

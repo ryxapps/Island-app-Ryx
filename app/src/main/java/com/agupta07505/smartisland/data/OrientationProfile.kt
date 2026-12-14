@@ -81,14 +81,14 @@ fun SmartIslandSettings.forOrientation(
             side = if (camera.xOffsetDp < 0f) SmartIslandSettings.LANDSCAPE_POSITION_LEFT
             else SmartIslandSettings.LANDSCAPE_POSITION_RIGHT
             baseX = camera.xOffsetDp
-            baseY = camera.centerYDp - size / 2f
+            baseY = landscapeCircleYOffset
         } else {
             // No cutout reported: the screen edge on the side the display rotation puts the camera.
             // A centre-top camera sits mid-height on the side edge in landscape.
             side = state.rotationSide
             val sign = if (side == SmartIslandSettings.LANDSCAPE_POSITION_LEFT) -1f else 1f
             baseX = sign * cornerX
-            baseY = if (state.screenHeightDp > 0f) state.screenHeightDp / 2f - size / 2f else landscapeCircleYOffset
+            baseY = landscapeCircleYOffset
         }
     }
 

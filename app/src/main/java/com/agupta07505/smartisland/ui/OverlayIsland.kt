@@ -7,6 +7,8 @@
 
 package com.agupta07505.smartisland.ui
 
+import com.agupta07505.smartisland.ui.glass.withSupport
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
@@ -188,7 +190,16 @@ fun OverlayIsland(
     }
     val readerScrollTracker = remember { com.agupta07505.smartisland.util.ReaderScrollTracker() }
     val stepDragState = remember { com.agupta07505.smartisland.ui.expanded.StepDragState() }
+    val navSettings = viewModel.navSettings.collectAsState().value
     androidx.compose.runtime.CompositionLocalProvider(
+        com.agupta07505.smartisland.ui.glass.LocalIslandGlassLevel provides
+            com.agupta07505.smartisland.model.GlassLevel.fromId(navSettings.glassLevel).withSupport(),
+        com.agupta07505.smartisland.ui.glass.LocalExpansionCapsuleWidthDp provides
+            when (navSettings.expansionCapsuleSize) {
+                "ryx" -> 112f
+                "custom" -> navSettings.expansionCapsuleCustomWidthDp.toFloat()
+                else -> 360f
+            },
         com.agupta07505.smartisland.ui.expanded.LocalMediaExpansion provides mediaExpansion,
         com.agupta07505.smartisland.ui.expanded.LocalCardSteps provides cardStepsAccess,
         com.agupta07505.smartisland.ui.expanded.LocalReaderScroll provides readerScrollTracker,
@@ -204,6 +215,8 @@ fun OverlayIsland(
     ) {
     IslandOverlayView(
         settings = settings,
+        guideGestures = navSettings.guideGestures,
+        guideMode = navSettings.guideMode,
         expanded = expanded && !quiet,
         // The Open Apps shortcut shows the quick-launch grid, which is what the island draws for an empty list.
         notifications = if (quiet || (appsLauncherOpen && expanded)) emptyList() else processedNotifications,

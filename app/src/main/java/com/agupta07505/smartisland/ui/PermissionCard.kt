@@ -7,6 +7,7 @@
 
 package com.agupta07505.smartisland.ui
 
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +52,11 @@ fun PermissionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val statusColor = if (granted) Color(0xFF0F9F6E) else Color(0xFFE88C25)
+    val statusColor by androidx.compose.animation.animateColorAsState(
+        if (granted) StatusGreen else StatusAmber,
+        androidx.compose.animation.core.tween(260),
+        label = "permissionStatusColor"
+    )
 
     Card(
         modifier = modifier.fillMaxWidth(),

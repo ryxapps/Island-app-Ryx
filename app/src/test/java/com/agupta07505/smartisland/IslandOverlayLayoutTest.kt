@@ -312,6 +312,30 @@ class IslandOverlayLayoutTest {
     }
 
     @Test
+    fun hyperOsWiderMainPillKeepsTheMiniPillCentered() {
+        // HyperOS capsule 164 dp, secondary mini pill 112 dp, screen centre 224 dp.
+        val mainWidth = 164f
+        val miniPillWidth = 112f
+        val screenCenter = 224f
+        val expandedCompactX = screenCenter - mainWidth / 2f
+
+        listOf(true, false).forEach { isCircleLeft ->
+            val offset = com.agupta07505.smartisland.ui.calculateSecondaryExpandedOffset(
+                secondaryIsPill = true,
+                isCircleLeft = isCircleLeft,
+                isFullWidth = true,
+                expandedCompactX = expandedCompactX,
+                screenCenter = screenCenter,
+                miniPillWidth = miniPillWidth,
+                circleSize = 34f,
+                compactGap = 8f,
+                mainWidth = mainWidth
+            )
+            assertEquals("Mini pill must sit on the screen centre", 0f, offset, 0.01f)
+        }
+    }
+
+    @Test
     fun landscapeExpandedCardSitsBelowThePillRowAndStaysOnScreen() {
         // 10 dp base + 32 dp pill + 8 dp gap = 50 dp, plenty of room on a 411 dp tall screen.
         assertEquals(

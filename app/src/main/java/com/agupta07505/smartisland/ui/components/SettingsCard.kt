@@ -74,4 +74,9 @@ private fun settingsCardBorder() = BorderStroke(
 )
 
 private fun Modifier.animateSettingsCardSize(): Modifier =
-    this.animateContentSize()
+    this.animateContentSize(
+        androidx.compose.animation.core.spring(
+            dampingRatio = 0.9f,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+        )
+    )

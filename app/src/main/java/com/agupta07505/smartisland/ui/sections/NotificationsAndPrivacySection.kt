@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
@@ -74,6 +75,7 @@ import kotlin.math.roundToInt
 import com.agupta07505.smartisland.ui.components.SettingsCard as Card
 import com.agupta07505.smartisland.ui.components.SettingsControlDefaults
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -87,8 +89,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import com.agupta07505.smartisland.ui.glass.Switch
+import com.agupta07505.smartisland.ui.glass.LocalLiquidGlass
+import com.agupta07505.smartisland.ui.glass.LocalGlassDark
+import com.agupta07505.smartisland.ui.glass.glassEdge
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -139,6 +145,8 @@ fun NotificationsAndPrivacySection(
     settings: SmartIslandSettings,
     repository: SmartIslandSettingsRepository
 ) {
+    // The navigation and reminder settings live in their own flow (see IslandNavSettings).
+    val nav by repository.navSettings.collectAsState(initial = com.agupta07505.smartisland.data.IslandNavSettings.Default)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -572,6 +580,16 @@ fun NotificationsAndPrivacySection(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
 
                 ToggleRowItem(
+                    searchKey = "np.sticky_island",
+                    title = stringResource(R.string.toggle_sticky_island_title),
+                    subtitle = stringResource(R.string.toggle_sticky_island_desc),
+                    icon = Icons.Rounded.PushPin,
+                    checked = settings.stickyIsland,
+                    onCheckedChange = { scope.launch { repository.setStickyIsland(it) } }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
+                ToggleRowItem(
                     searchKey = "np.auto_hide_pill",
                     title = stringResource(R.string.toggle_auto_hide_pill_title),
                     subtitle = stringResource(R.string.toggle_auto_hide_pill_desc),
@@ -670,6 +688,7 @@ fun NotificationsAndPrivacySection(
         NotificationModesMenu(
             settings = settings,
             repository = repository,
+            nav = nav,
             installedApps = installedApps
         )
 
@@ -1800,6 +1819,41 @@ fun NotificationsAndPrivacySection(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
 
                         ToggleRowItem(
+                            title = stringResource(R.string.option_keep_expanded),
+                            subtitle = if (app.packageName in nav.keepExpandedPackages)
+                                stringResource(R.string.tag_keeps_open)
+                            else
+                                stringResource(R.string.tag_closes_itself),
+                            icon = Icons.Rounded.Lock,
+                            checked = app.packageName in nav.keepExpandedPackages,
+                            onCheckedChange = { on ->
+                                scope.launch {
+                                    val updated = if (on) nav.keepExpandedPackages + app.packageName
+                                    else nav.keepExpandedPackages - app.packageName
+                                    repository.setKeepExpandedPackages(updated)
+                                }
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
+                        ToggleRowItem(
+                            title = stringResource(R.string.option_reminder),
+                            subtitle = stringResource(R.string.option_reminder_desc),
+                            icon = Icons.Rounded.NotificationsActive,
+                            checked = app.packageName in nav.reminderPackages,
+                            onCheckedChange = { on ->
+                                scope.launch {
+                                    val updated = if (on) nav.reminderPackages + app.packageName
+                                    else nav.reminderPackages - app.packageName
+                                    repository.setReminderPackages(updated)
+                                }
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
+
+                        ToggleRowItem(
                             title = stringResource(R.string.option_hide_on_lock_screen),
                             subtitle = stringResource(R.string.option_hide_on_lock_screen_desc),
                             icon = Icons.Rounded.VisibilityOff,
@@ -1855,12 +1909,15 @@ fun NotificationsAndPrivacySection(
 private fun NotificationModesMenu(
     settings: SmartIslandSettings,
     repository: SmartIslandSettingsRepository,
+    nav: com.agupta07505.smartisland.data.IslandNavSettings,
     installedApps: List<LaunchableApp>
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var selectedMode by rememberSaveable { mutableIntStateOf(0) }
     var appQuery by rememberSaveable { mutableStateOf("") }
+    var priorityAppQuery by rememberSaveable { mutableStateOf("") }
+    var showPriorityAppPicker by rememberSaveable { mutableStateOf(false) }
     var pendingSoundConversationKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingNormalSound by rememberSaveable { mutableStateOf(false) }
     val mp3Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -1892,6 +1949,19 @@ private fun NotificationModesMenu(
     val conversations = remember(settings.knownNotificationConversations) {
         settings.knownNotificationConversations.entries.sortedBy { it.value.lowercase() }
     }
+    val priorityApps = remember(installedApps) { installedApps.sortedBy { it.label.lowercase() } }
+    val visiblePriorityApps = remember(priorityApps, priorityAppQuery) {
+        priorityApps.filter {
+            priorityAppQuery.isBlank() || it.label.contains(priorityAppQuery, ignoreCase = true) ||
+                it.packageName.contains(priorityAppQuery, ignoreCase = true)
+        }
+    }
+    val normalApps = remember(installedApps, settings.disabledNotificationPackages) {
+        installedApps.asSequence()
+            .filter { it.packageName !in settings.disabledNotificationPackages }
+            .sortedBy { it.label.lowercase() }
+            .toList()
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1916,7 +1986,20 @@ private fun NotificationModesMenu(
                     FilterChip(
                         selected = selectedMode == index,
                         onClick = { selectedMode = index },
-                        label = { Text(stringResource(label), maxLines = 1) }
+                        label = { Text(stringResource(label), maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(
+                                alpha = if (LocalLiquidGlass.current) 0.78f else 1f
+                            ),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(
+                                alpha = if (LocalLiquidGlass.current) 0.42f else 1f
+                            )
+                        ),
+                        modifier = Modifier.glassEdge(
+                            RoundedCornerShape(50),
+                            glass = LocalLiquidGlass.current,
+                            dark = LocalGlassDark.current
+                        )
                     )
                 }
             }
@@ -1989,6 +2072,107 @@ private fun NotificationModesMenu(
                             )
                         }
                     }
+                    if (settings.priorityNotificationConversations.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                stringResource(R.string.reminder_conversations_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                stringResource(R.string.reminder_conversations_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            settings.priorityNotificationConversations.sorted().forEach { key ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = conversations.firstOrNull { it.key == key }?.value ?: key,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = key in nav.reminderConversations,
+                                        onCheckedChange = { on ->
+                                            scope.launch {
+                                                val updated = if (on) nav.reminderConversations + key
+                                                else nav.reminderConversations - key
+                                                repository.setReminderConversations(updated)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            Text(
+                                stringResource(R.string.reminder_minutes_title),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                stringResource(R.string.reminder_minutes_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(1, 2, 5, 10).forEach { minutes ->
+                                    PrivacySegmentButton(
+                                        label = stringResource(R.string.reminder_minutes_value, minutes),
+                                        selected = nav.reminderMinutes == minutes,
+                                        onClick = { scope.launch { repository.setReminderMinutes(minutes) } },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            stringResource(R.string.notification_priority_apps_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            stringResource(R.string.notification_priority_apps_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.notification_priority_apps_count, settings.priorityNotificationApps.size),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalButton(
+                                onClick = { showPriorityAppPicker = true },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(
+                                        alpha = if (LocalLiquidGlass.current) 0.65f else 1f
+                                    )
+                                ),
+                                modifier = Modifier.glassEdge(
+                                    RoundedCornerShape(12.dp),
+                                    glass = LocalLiquidGlass.current,
+                                    dark = LocalGlassDark.current
+                                )
+                            ) {
+                                Text(stringResource(R.string.notification_priority_apps_button))
+                            }
+                        }
+                    }
                 }
                 1 -> {
                     Text(stringResource(R.string.notification_normal_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2019,20 +2203,17 @@ private fun NotificationModesMenu(
                             }
                         }
                     }
-                    val normalCount = installedApps.count { it.packageName !in settings.disabledNotificationPackages }
                     Text(
-                        text = stringResource(R.string.notification_normal_count, normalCount),
+                        text = stringResource(R.string.notification_normal_count, normalApps.size),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        installedApps.filter { it.packageName !in settings.disabledNotificationPackages }
-                            .sortedBy { it.label.lowercase() }
-                            .forEach { app ->
+                        items(normalApps, key = { it.packageName }) { app ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2044,7 +2225,7 @@ private fun NotificationModesMenu(
                                         Text(app.packageName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                            }
+                        }
                     }
                 }
                 else -> {
@@ -2083,11 +2264,11 @@ private fun NotificationModesMenu(
                     if (visibleApps.isEmpty()) {
                         Text(stringResource(R.string.notification_apps_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            visibleApps.forEach { app ->
+                            items(visibleApps, key = { it.packageName }) { app ->
                                 ConversationRuleRow(
                                     title = app.label,
                                     subtitle = app.packageName,
@@ -2106,6 +2287,61 @@ private fun NotificationModesMenu(
                 }
             }
         }
+    }
+
+    if (showPriorityAppPicker) {
+        AlertDialog(
+            onDismissRequest = { showPriorityAppPicker = false },
+            title = { Text(stringResource(R.string.notification_priority_apps_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.notification_priority_apps_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = priorityAppQuery,
+                        onValueChange = { priorityAppQuery = it },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        label = { Text(stringResource(R.string.notification_apps_search)) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (visiblePriorityApps.isEmpty()) {
+                        Text(
+                            stringResource(R.string.notification_apps_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(visiblePriorityApps, key = { it.packageName }) { app ->
+                                ConversationRuleRow(
+                                    title = app.label,
+                                    subtitle = app.packageName,
+                                    checked = app.packageName in settings.priorityNotificationApps,
+                                    leadingContent = { NotificationRuleIcon(packageName = app.packageName) },
+                                    onCheckedChange = { checked ->
+                                        scope.launch {
+                                            repository.setPriorityNotificationApp(app.packageName, checked)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPriorityAppPicker = false }) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            }
+        )
     }
 }
 

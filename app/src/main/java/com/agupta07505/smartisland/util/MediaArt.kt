@@ -149,6 +149,58 @@ object MediaArt {
         return reduce(readable, blurRadiusDp)
     }
 
+    /**
+     * The guide's highest level: AGSL refraction over the card's own picture (Android 13 and newer). The picture is
+     * sampled through the lens shader into a new bitmap once, so the card's grow animation never re-runs a shader.
+     */
+    fun refractedBackdrop(source: Bitmap, amount: Float): Bitmap? {
+        if (android.os.Build.VERSION.SDK_INT < 33) return null
+        val readable = toReadable(source) ?: return null
+        return runCatchingLogged("MediaArt", "Failed to refract the artwork") {
+            val w = readable.width.coerceAtLeast(1)
+            val h = readable.height.coerceAtLeast(1)
+            val shader = android.graphics.RuntimeShader(REFRACTION_AGSL)
+            shader.setInputShader(
+                "artwork",
+                android.graphics.BitmapShader(
+                    readable,
+                    android.graphics.Shader.TileMode.CLAMP,
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+            )
+            shader.setFloatUniform("size", w.toFloat(), h.toFloat())
+            shader.setFloatUniform("amount", amount.coerceIn(0f, 1f))
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            paint.shader = shader
+            android.graphics.Canvas(out).drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+            out
+        }
+    }
+
+    /**
+     * The lens of the High level: the picture bends outward from its centre and the three channels split by a hair,
+     * which is what reads as refraction rather than a plain blur.
+     */
+    private const val REFRACTION_AGSL = """
+        uniform shader artwork;
+        uniform float2 size;
+        uniform float amount;
+
+        half4 main(float2 coord) {
+            float2 uv = coord / size - 0.5;
+            float2 lens = uv * float2(1.0, 1.35);
+            float d = length(lens);
+            float pull = smoothstep(0.10, 0.85, d) * amount;
+            float2 dir = d > 0.0001 ? normalize(lens) : float2(0.0, 0.0);
+            float2 shift = dir * pull * 16.0;
+            half4 base = artwork.eval(coord - shift);
+            half4 red = artwork.eval(coord - shift * 1.14);
+            half4 blue = artwork.eval(coord - shift * 0.86);
+            return half4(red.r, base.g, blue.b, base.a);
+        }
+    """
+
     private fun toReadable(bitmap: Bitmap): Bitmap? =
         if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
 

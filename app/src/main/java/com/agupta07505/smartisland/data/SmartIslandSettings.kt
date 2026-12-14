@@ -16,6 +16,124 @@ import com.agupta07505.smartisland.util.IslandTimings
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val PRIORITY_NOTIFICATION_APP_PREFIX = "__ryx_priority_app__:"
+
+/** Liquid Glass looks of the HyperOS island (see the Liquid Glass guide): Suave and Hielo. */
+const val GLASS_STYLE_SOFT = "soft"
+const val GLASS_STYLE_ICE = "ice"
+val VALID_GLASS_STYLES = setOf(GLASS_STYLE_SOFT, GLASS_STYLE_ICE)
+
+/**
+ * The Liquid Glass look, its frost and the HyperOS design share one stored value, `base|style|amount` (for example
+ * `light|ice|60`). The class already has as many constructor parameters as ART's verifier accepts, so the glass
+ * settings are encoded here instead of in new fields (two more fields made the whole class fail to verify at launch).
+ */
+private val HYPEROS_DESIGNS = setOf("dark", "light", "accent", "dark_clear", "light_clear", "accent_clear")
+
+// Packed navigation / reminder settings (see SmartIslandSettings.navBag). Tags are two letters; entries are
+// `tag=value` joined with ';', and list values are joined with the unit separator so package names and conversation
+// keys never need escaping.
+const val NAV_TAG_GUIDE = "gg"
+const val NAV_TAG_KEEP = "ke"
+const val NAV_TAG_REMIND = "rp"
+const val NAV_TAG_REMIND_CONV = "rc"
+const val NAV_TAG_REMIND_MIN = "rm"
+private const val NAV_LIST_SEPARATOR = "\u001F"
+
+fun navBagValue(bag: String, tag: String): String? =
+    bag.split(';').firstOrNull { it.startsWith("$tag=") }?.substringAfter('=')?.takeIf { it.isNotEmpty() }
+
+fun navBagWith(bag: String, tag: String, value: String): String {
+    val kept = bag.split(';').filter { it.isNotBlank() && !it.startsWith("$tag=") }
+    val next = if (value.isEmpty()) kept else kept + "$tag=$value"
+    return next.joinToString(";")
+}
+
+fun navBagFlag(bag: String, tag: String, default: Boolean): Boolean =
+    navBagValue(bag, tag)?.let { it == "1" } ?: default
+
+fun navBagSet(bag: String, tag: String): Set<String> =
+    navBagValue(bag, tag)?.split(NAV_LIST_SEPARATOR)?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
+
+fun navBagListValue(values: Set<String>): String =
+    values.asSequence().filter { it.isNotBlank() }.joinToString(NAV_LIST_SEPARATOR)
+
+fun navBagInt(bag: String, tag: String, default: Int): Int = navBagValue(bag, tag)?.toIntOrNull() ?: default
+
+/** The look part of the HyperOS design id: `dark`, `light`, `accent` and their `_clear` variants. */
+fun hyperOsDesignBase(design: String): String = design.substringBefore('|').ifBlank { "dark" }
+
+fun hyperOsGlassStyleOf(design: String): String =
+    design.split('|').getOrNull(1)?.takeIf { it in VALID_GLASS_STYLES } ?: GLASS_STYLE_SOFT
+
+/** The frost as a whole percentage (0 = transparent, 100 = frosted). */
+fun hyperOsGlassPercentOf(design: String): Int =
+    design.split('|').getOrNull(2)?.toIntOrNull()?.coerceIn(0, 100) ?: 60
+
+fun hyperOsGlassAmountOf(design: String): Float = hyperOsGlassPercentOf(design) / 100f
+
+/** True for a known look, with or without the `|style|amount` Liquid Glass suffix. */
+fun isValidHyperOsDesign(design: String): Boolean {
+    val parts = design.split('|')
+    if (parts[0] !in HYPEROS_DESIGNS) return false
+    if (parts.size >= 3) {
+        if (parts[1] !in VALID_GLASS_STYLES) return false
+        if (parts[2].toIntOrNull() !in 0..100) return false
+    }
+    return true
+}
+
+/**
+ * The packed navigation / reminder settings, kept as an extra `n:...` segment of the design id. They live there
+ * because [SmartIslandSettings] cannot take another constructor parameter (ART rejects the class with a VerifyError),
+ * and the design id is already the bag the Liquid Glass style and frost use.
+ */
+fun hyperOsNavBag(design: String): String =
+    design.split('|').firstOrNull { it.startsWith(NAV_BAG_PREFIX) }?.removePrefix(NAV_BAG_PREFIX).orEmpty()
+
+fun hyperOsDesignWithNavBag(design: String, bag: String): String {
+    val head = listOf(hyperOsDesignBase(design), hyperOsGlassStyleOf(design), hyperOsGlassPercentOf(design).toString())
+    val rest = design.split('|').drop(3).filterNot { it.startsWith(NAV_BAG_PREFIX) }
+    val suffix = if (bag.isEmpty()) rest else rest + (NAV_BAG_PREFIX + bag)
+    return (head + suffix).joinToString("|")
+}
+
+private const val NAV_BAG_PREFIX = "n:"
+
+/** Rebuilds the stored id from a look, keeping the glass on/off state and the style and frost of [from]. */
+fun hyperOsDesignWith(base: String, glassEnabled: Boolean, from: String): String {
+    val cleanBase = hyperOsDesignBase(base).removeSuffix("_clear")
+    val resolved = if (glassEnabled) cleanBase else "${cleanBase}_clear"
+    return hyperOsDesignWithNavBag("$resolved|${hyperOsGlassStyleOf(from)}|${hyperOsGlassPercentOf(from)}", hyperOsNavBag(from))
+}
+
+fun hyperOsDesignWithStyle(design: String, style: String): String {
+    val safeStyle = if (style in VALID_GLASS_STYLES) style else GLASS_STYLE_SOFT
+    return hyperOsDesignWithNavBag(
+        "${hyperOsDesignBase(design)}|$safeStyle|${hyperOsGlassPercentOf(design)}",
+        hyperOsNavBag(design)
+    )
+}
+
+fun hyperOsDesignWithAmount(design: String, amount: Float): String {
+    val percent = (amount.coerceIn(0f, 1f) * 100f).toInt()
+    return hyperOsDesignWithNavBag(
+        "${hyperOsDesignBase(design)}|${hyperOsGlassStyleOf(design)}|$percent",
+        hyperOsNavBag(design)
+    )
+}
+
+internal fun priorityNotificationAppEntry(packageName: String): String =
+    PRIORITY_NOTIFICATION_APP_PREFIX + packageName
+
+internal fun String.priorityNotificationAppPackage(): String? =
+    takeIf { it.startsWith(PRIORITY_NOTIFICATION_APP_PREFIX) }
+        ?.removePrefix(PRIORITY_NOTIFICATION_APP_PREFIX)
+        ?.takeIf { it.isNotBlank() && it.length <= 255 }
+
+internal fun Set<String>.conversationPriorityKeys(): Set<String> =
+    filterNot { it.startsWith(PRIORITY_NOTIFICATION_APP_PREFIX) }.toSet()
+
 data class SmartIslandSettings(
     val enabled: Boolean = false,
     val width: Float = 112f,
@@ -77,6 +195,8 @@ data class SmartIslandSettings(
     val disabledEvents: Set<String> = emptySet(),
     val hideWhenIdle: Boolean = false,
     val autoHidePill: Boolean = false,
+    /** A notification keeps the island expanded until a tap contracts it into the idle circle (see IslandViewModel). */
+    val stickyIsland: Boolean = false,
     val autoHideTimeoutSeconds: Int = 5,
     val showInLandscape: Boolean = true,
     val autoExpandOnNotification: Boolean = true,
@@ -108,14 +228,12 @@ data class SmartIslandSettings(
     /** Apps whose future notification contents are omitted from the on-device history. */
     val historyExcludedPackages: Set<String> = emptySet(),
     val showBluetoothBattery: Boolean = true,
-    val enableBatteryMode: Boolean = true,
     val enableNotificationCooldown: Boolean = false,
     val notificationCooldownDurationMinutes: Int = 3,
     val notificationCooldownThreshold: Int = 3,
     val notificationCooldownExcludedPackages: Set<String> = emptySet(),
     /** Ids of system events (battery, Wi-Fi, VPN, Bluetooth, flashlight) whose pop-ups the anti-spam cooldown may hold back. */
     val notificationCooldownSystemEvents: Set<String> = emptySet(),
-    val developerModeEnabled: Boolean = true,
     val recordLogs: Boolean = false,
     /** What starts the Face ID unlock animation's tick: "face_only" (the system's face-unlock success) or "any" (any unlock). */
     val faceUnlockMode: String = "face_only",
@@ -155,7 +273,7 @@ data class SmartIslandSettings(
     val hyperOsIslandStyle: Boolean = false,
     /** `capsule` keeps chats compact; `regular` follows the existing full-card expansion rules. */
     val hyperOsMessagingExpansion: String = "capsule",
-    /** `dark` matches HyperOS; `accent` uses the app's accent color. */
+    /** `dark` matches HyperOS, `light` uses a pale surface, and `accent` uses the selected app color. */
     val hyperOsIslandDesign: String = "dark",
     val hyperOsIslandColor: Long = 0xFF6750A4L,
     /** Manual camera cutout area, for phones where the hardware detection fails. Used by the expanded island's close target. */
@@ -169,14 +287,10 @@ data class SmartIslandSettings(
     val enableSwipeActions: Boolean = true,
     val swipeUpAction: String = "DismissCurrent",
     val swipeHoldUpAction: String = "DismissAll",
-    val swipeDownAction: String = "None",
-    val swipeDownCollapsedAction: String = "Expand",
-    val swipeLeftAction: String = "NextEvent",
-    val swipeRightAction: String = "PreviousEvent",
-    val swipeHorizontalCollapsedAction: String = "NextPrevious",
+    val swipeLeftAction: String = "PreviousEvent",
+    val swipeRightAction: String = "NextEvent",
     val enablePillSwipeActions: Boolean = true,
     val pillSwipeUpAction: String = "DismissCurrent",
-    val pillSwipeDownAction: String = "Expand",
     val pillSwipeLeftAction: String = "NextEvent",
     val pillSwipeRightAction: String = "PreviousEvent",
     // Long press on the collapsed pill. One real action (hide / show the pill) or "None" to turn it off.
@@ -381,6 +495,7 @@ data class SmartIslandSettings(
      * notifications open the card by themselves.
      */
     val autoExpandPackages: Set<String> = emptySet(),
+
     /** System events (event ids) that never open the card by themselves; they still show in the pill. */
     val noAutoExpandEvents: Set<String> = emptySet(),
     /**
@@ -398,6 +513,40 @@ data class SmartIslandSettings(
     /** Apps whose cards stay out of the pill while the phone is locked (their notifications are untouched). */
     val hideOnLockScreenPackages: Set<String> = emptySet()
 ) {
+    // The island navigation and reminder settings live in their own store: see [IslandNavSettings]. They are not
+    // fields here on purpose: this class already sits at ART's register limit for a constructor call.
+
+    /** HyperOS design keeps the glass preference, style and frost encoded here (see [hyperOsGlassStyleOf]). */
+    val hyperOsLiquidGlassEnabled: Boolean
+        get() = !hyperOsDesignBase(hyperOsIslandDesign).endsWith("_clear")
+
+    val hyperOsAccentDesign: Boolean
+        get() = hyperOsDesignBase(hyperOsIslandDesign).startsWith("accent")
+
+    val hyperOsLightDesign: Boolean
+        get() = hyperOsDesignBase(hyperOsIslandDesign).startsWith("light")
+
+    /** Liquid Glass look: [GLASS_STYLE_SOFT] (violet) or [GLASS_STYLE_ICE] (ice blue). */
+    val hyperOsGlassStyle: String
+        get() = hyperOsGlassStyleOf(hyperOsIslandDesign)
+
+    /** Liquid Glass frost, 0 (transparent) .. 1 (frosted): the guide's k. */
+    val hyperOsGlassAmount: Float
+        get() = hyperOsGlassAmountOf(hyperOsIslandDesign)
+
+    fun withHyperOsLiquidGlass(enabled: Boolean): String {
+        val base = when {
+            hyperOsAccentDesign -> "accent"
+            hyperOsLightDesign -> "light"
+            else -> "dark"
+        }
+        return hyperOsDesignWith(base, enabled, hyperOsIslandDesign)
+    }
+
+    /** Apps whose notifications should open the full island in HyperOS mode. */
+    val priorityNotificationApps: Set<String>
+        get() = priorityNotificationConversations.mapNotNullTo(LinkedHashSet()) { it.priorityNotificationAppPackage() }
+
     fun animationSpeed(isLandscape: Boolean): AnimationSpeed =
         AnimationSpeed.fromId(if (isLandscape) animSpeedLandscape else animSpeedPortrait)
 
@@ -509,7 +658,10 @@ data class SmartIslandSettings(
         settingsObj.put("disabledSoundPackages", disabledSoundArray)
 
         settingsObj.put("priorityNotificationConversations", JSONArray().also { array ->
-            priorityNotificationConversations.forEach { array.put(it) }
+            priorityNotificationConversations.conversationPriorityKeys().forEach { array.put(it) }
+        })
+        settingsObj.put("priorityNotificationApps", JSONArray().also { array ->
+            priorityNotificationApps.forEach { array.put(it) }
         })
         settingsObj.put("ignoredNotificationConversations", JSONArray().also { array ->
             ignoredNotificationConversations.forEach { array.put(it) }
@@ -537,8 +689,10 @@ data class SmartIslandSettings(
         disabledEvents.forEach { disabledEventsArray.put(it) }
         settingsObj.put("disabledEvents", disabledEventsArray)
 
+
         settingsObj.put("hideWhenIdle", hideWhenIdle)
         settingsObj.put("autoHidePill", autoHidePill)
+        settingsObj.put("stickyIsland", stickyIsland)
         settingsObj.put("autoHideTimeoutSeconds", autoHideTimeoutSeconds)
         settingsObj.put("showInLandscape", showInLandscape)
         settingsObj.put("autoExpandOnNotification", autoExpandOnNotification)
@@ -562,7 +716,6 @@ data class SmartIslandSettings(
         settingsObj.put("notificationHistoryRetentionHours", notificationHistoryRetentionHours)
         settingsObj.put("historyExcludedPackages", JSONArray().also { array -> historyExcludedPackages.forEach { array.put(it) } })
         settingsObj.put("showBluetoothBattery", showBluetoothBattery)
-        settingsObj.put("enableBatteryMode", enableBatteryMode)
         settingsObj.put("enableNotificationCooldown", enableNotificationCooldown)
         settingsObj.put("notificationCooldownDurationMinutes", notificationCooldownDurationMinutes)
         settingsObj.put("notificationCooldownThreshold", notificationCooldownThreshold)
@@ -574,7 +727,6 @@ data class SmartIslandSettings(
         notificationCooldownSystemEvents.forEach { cooldownSystemEventsArray.put(it) }
         settingsObj.put("notificationCooldownSystemEvents", cooldownSystemEventsArray)
 
-        settingsObj.put("developerModeEnabled", developerModeEnabled)
         settingsObj.put("recordLogs", recordLogs)
         settingsObj.put("faceUnlockMode", faceUnlockMode)
         settingsObj.put("faceIdStyle", faceIdStyle)
@@ -600,14 +752,10 @@ data class SmartIslandSettings(
         settingsObj.put("enableSwipeActions", enableSwipeActions)
         settingsObj.put("swipeUpAction", swipeUpAction)
         settingsObj.put("swipeHoldUpAction", swipeHoldUpAction)
-        settingsObj.put("swipeDownAction", swipeDownAction)
-        settingsObj.put("swipeDownCollapsedAction", swipeDownCollapsedAction)
         settingsObj.put("swipeLeftAction", swipeLeftAction)
         settingsObj.put("swipeRightAction", swipeRightAction)
-        settingsObj.put("swipeHorizontalCollapsedAction", swipeHorizontalCollapsedAction)
         settingsObj.put("enablePillSwipeActions", enablePillSwipeActions)
         settingsObj.put("pillSwipeUpAction", pillSwipeUpAction)
-        settingsObj.put("pillSwipeDownAction", pillSwipeDownAction)
         settingsObj.put("pillSwipeLeftAction", pillSwipeLeftAction)
         settingsObj.put("pillSwipeRightAction", pillSwipeRightAction)
         settingsObj.put("longPressAction", longPressAction)
@@ -1000,7 +1148,10 @@ data class SmartIslandSettings(
                 navigationEnabled = obj.optBoolean("navigationEnabled", defaults.navigationEnabled),
                 disabledNotificationPackages = safeStringSet("disabledNotificationPackages", defaults.disabledNotificationPackages),
                 disabledSoundPackages = safeStringSet("disabledSoundPackages", defaults.disabledSoundPackages),
-                priorityNotificationConversations = safeStringSet("priorityNotificationConversations", defaults.priorityNotificationConversations),
+                priorityNotificationConversations = safeStringSet("priorityNotificationConversations", defaults.priorityNotificationConversations)
+                    .conversationPriorityKeys() + safeStringSet("priorityNotificationApps", emptySet())
+                    .filter { it.isNotBlank() && it.length <= 255 }
+                    .map(::priorityNotificationAppEntry),
                 ignoredNotificationConversations = safeStringSet("ignoredNotificationConversations", defaults.ignoredNotificationConversations),
                 knownNotificationConversations = obj.optJSONArray("knownNotificationConversations")?.let { array ->
                     buildMap {
@@ -1038,6 +1189,7 @@ data class SmartIslandSettings(
                 disabledEvents = safeStringSet("disabledEvents", defaults.disabledEvents),
                 hideWhenIdle = obj.optBoolean("hideWhenIdle", defaults.hideWhenIdle),
                 autoHidePill = obj.optBoolean("autoHidePill", defaults.autoHidePill),
+                stickyIsland = obj.optBoolean("stickyIsland", defaults.stickyIsland),
                 autoHideTimeoutSeconds = obj.optInt("autoHideTimeoutSeconds", defaults.autoHideTimeoutSeconds).coerceIn(1, 120),
                 showInLandscape = obj.optBoolean("showInLandscape", defaults.showInLandscape),
                 autoExpandOnNotification = obj.optBoolean("autoExpandOnNotification", defaults.autoExpandOnNotification),
@@ -1072,13 +1224,11 @@ data class SmartIslandSettings(
                 historyExcludedPackages = safeStringSet("historyExcludedPackages", defaults.historyExcludedPackages)
                     .filterTo(HashSet()) { it.isNotBlank() && it.length <= 255 },
                 showBluetoothBattery = obj.optBoolean("showBluetoothBattery", defaults.showBluetoothBattery),
-                enableBatteryMode = obj.optBoolean("enableBatteryMode", defaults.enableBatteryMode),
                 enableNotificationCooldown = obj.optBoolean("enableNotificationCooldown", defaults.enableNotificationCooldown),
                 notificationCooldownDurationMinutes = obj.optInt("notificationCooldownDurationMinutes", defaults.notificationCooldownDurationMinutes).coerceIn(1, 60),
                 notificationCooldownThreshold = obj.optInt("notificationCooldownThreshold", defaults.notificationCooldownThreshold).coerceIn(2, 20),
                 notificationCooldownExcludedPackages = safeStringSet("notificationCooldownExcludedPackages", defaults.notificationCooldownExcludedPackages),
                 notificationCooldownSystemEvents = safeStringSet("notificationCooldownSystemEvents", defaults.notificationCooldownSystemEvents),
-                developerModeEnabled = obj.optBoolean("developerModeEnabled", defaults.developerModeEnabled),
                 recordLogs = obj.optBoolean("recordLogs", defaults.recordLogs),
                 faceUnlockMode = obj.optString("faceUnlockMode", defaults.faceUnlockMode).takeIf { it in setOf("face_only", "any") } ?: defaults.faceUnlockMode,
                 faceIdStyle = obj.optString("faceIdStyle", defaults.faceIdStyle).takeIf { it in setOf("square", "cutout", "square_tick") } ?: defaults.faceIdStyle,
@@ -1094,7 +1244,7 @@ data class SmartIslandSettings(
                 enableNotchMode = obj.optBoolean("enableNotchMode", defaults.enableNotchMode),
                 hyperOsIslandStyle = obj.optBoolean("hyperOsIslandStyle", defaults.hyperOsIslandStyle),
                 hyperOsMessagingExpansion = obj.optString("hyperOsMessagingExpansion", defaults.hyperOsMessagingExpansion).takeIf { it in setOf("capsule", "regular") } ?: defaults.hyperOsMessagingExpansion,
-                hyperOsIslandDesign = obj.optString("hyperOsIslandDesign", defaults.hyperOsIslandDesign).takeIf { it in setOf("dark", "accent") } ?: defaults.hyperOsIslandDesign,
+                hyperOsIslandDesign = obj.optString("hyperOsIslandDesign", defaults.hyperOsIslandDesign).takeIf { isValidHyperOsDesign(it) } ?: defaults.hyperOsIslandDesign,
                 hyperOsIslandColor = safeColor("hyperOsIslandColor", defaults.hyperOsIslandColor),
                 cameraCutoutManual = obj.optBoolean("cameraCutoutManual", defaults.cameraCutoutManual),
                 cameraCutoutX = safeFloat("cameraCutoutX", defaults.cameraCutoutX, MIN_X_OFFSET, MAX_X_OFFSET),
@@ -1104,14 +1254,10 @@ data class SmartIslandSettings(
                 enableSwipeActions = obj.optBoolean("enableSwipeActions", defaults.enableSwipeActions),
                 swipeUpAction = obj.optString("swipeUpAction", defaults.swipeUpAction),
                 swipeHoldUpAction = obj.optString("swipeHoldUpAction", defaults.swipeHoldUpAction),
-                swipeDownAction = obj.optString("swipeDownAction", defaults.swipeDownAction),
-                swipeDownCollapsedAction = obj.optString("swipeDownCollapsedAction", defaults.swipeDownCollapsedAction),
                 swipeLeftAction = obj.optString("swipeLeftAction", defaults.swipeLeftAction),
                 swipeRightAction = obj.optString("swipeRightAction", defaults.swipeRightAction),
-                swipeHorizontalCollapsedAction = obj.optString("swipeHorizontalCollapsedAction", defaults.swipeHorizontalCollapsedAction),
                 enablePillSwipeActions = obj.optBoolean("enablePillSwipeActions", defaults.enablePillSwipeActions),
                 pillSwipeUpAction = obj.optString("pillSwipeUpAction", defaults.pillSwipeUpAction),
-                pillSwipeDownAction = obj.optString("pillSwipeDownAction", defaults.pillSwipeDownAction),
                 pillSwipeLeftAction = obj.optString("pillSwipeLeftAction", defaults.pillSwipeLeftAction),
                 pillSwipeRightAction = obj.optString("pillSwipeRightAction", defaults.pillSwipeRightAction),
                 longPressAction = obj.optString("longPressAction", defaults.longPressAction),
@@ -1303,6 +1449,7 @@ data class SmartIslandSettings(
                 floatingWindowMode = obj.optString("floatingWindowMode", defaults.floatingWindowMode)
                     .takeIf { it in com.agupta07505.smartisland.model.FloatingWindowMode.VALID_IDS } ?: defaults.floatingWindowMode,
                 noExpandPackages = safeStringSet("noExpandPackages", defaults.noExpandPackages),
+
                 noAutoExpandPackages = safeStringSet("noAutoExpandPackages", defaults.noAutoExpandPackages),
                 // An app in both sets is off: the explicit "off" wins.
                 autoExpandPackages = safeStringSet("autoExpandPackages", defaults.autoExpandPackages)

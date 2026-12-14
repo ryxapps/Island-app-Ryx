@@ -20,6 +20,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.agupta07505.smartisland.data.SmartIslandSettings
+import com.agupta07505.smartisland.ui.glass.islandGlassStyle
+import com.agupta07505.smartisland.ui.glass.islandGlassTint
+import com.agupta07505.smartisland.ui.glass.islandGlassTintAlpha
 
 /**
  * Bubble merge style (push, then join), drawn BEHIND the pill so the pill's own content stays on top: while the
@@ -42,7 +45,16 @@ internal fun MergeBubbleBackdrop(
         settings.mergeStyleKind() == com.agupta07505.smartisland.util.MergeStyle.BUBBLE
     ) {
         val gooLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
-        val opaqueIsland = settings.opacity >= 0.99f
+        val glassEnabled = settings.islandGlassEnabled
+        val opaqueIsland = settings.opacity >= 0.99f && !glassEnabled
+        val palette = com.agupta07505.smartisland.ui.expanded.LocalIslandPalette.current
+        // The join follows the bubble's own glass (see IslandSecondaryBubble), so bridge and body share one tone.
+        val joinAlpha = settings.opacity
+        // Liquid Glass: the bridge is the same tint as the pane it joins, not the solid pill colour.
+        val joinColor = if (glassEnabled) {
+            islandGlassTint(islandGlassStyle(settings.hyperOsGlassStyle), !palette.isLight)
+        } else layout.pillBackgroundColor
+        val joinTintAlpha = if (glassEnabled) islandGlassTintAlpha(settings.hyperOsGlassAmount, 0f) * settings.opacity else joinAlpha
         val useGoo = gooeySupported(settings.opacity) && !com.agupta07505.smartisland.util.SystemAnimScale.animationsOff()
         val gooBlurPx = with(density) { gooeyBlurDp(layout.circleSize.value).dp.toPx() }
         // Recorded at a reduced resolution when the blur is big (see gooeyLayerScale): a quarter of the pixels to blur.
@@ -102,7 +114,7 @@ internal fun MergeBubbleBackdrop(
                             layer = gooLayer,
                             effect = gooEffect,
                             shapes = shapes,
-                            color = layout.pillBackgroundColor.copy(alpha = 1f),
+                            color = joinColor.copy(alpha = if (glassEnabled) joinTintAlpha else 1f),
                             blurPx = gooBlurPx,
                             pillCornerPx = pillHeightPx / 2f,
                             bubbleCornerPx = secondary.secondaryBubbleCorner.toPx() * bubbleScale,
@@ -114,7 +126,7 @@ internal fun MergeBubbleBackdrop(
                     if (opaqueIsland && flat > 0f) {
                         drawPillFlatFace(
                             pill = shapes.pill,
-                            color = layout.pillBackgroundColor.copy(alpha = 1f),
+                            color = joinColor.copy(alpha = if (glassEnabled) joinTintAlpha else 1f),
                             toward = toward,
                             nearCornerPx = pillHeightPx / 2f * mergeNearCornerFactor(flat),
                             farCornerPx = pillHeightPx / 2f
@@ -126,7 +138,7 @@ internal fun MergeBubbleBackdrop(
                         if (body.width > 0f && body.height > 0f) {
                             val r = minOf(secondary.secondaryBubbleCorner.toPx() * bubbleScale, minOf(body.width, body.height) / 2f)
                             drawRoundRect(
-                                color = layout.pillBackgroundColor.copy(alpha = settings.opacity),
+                                color = joinColor.copy(alpha = joinTintAlpha),
                                 topLeft = androidx.compose.ui.geometry.Offset(body.left, body.top),
                                 size = androidx.compose.ui.geometry.Size(body.width, body.height),
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r)
@@ -135,7 +147,7 @@ internal fun MergeBubbleBackdrop(
                     }
                     shapes.neck?.let { neck ->
                         drawRect(
-                            color = layout.pillBackgroundColor.copy(alpha = settings.opacity),
+                            color = joinColor.copy(alpha = joinTintAlpha),
                             topLeft = androidx.compose.ui.geometry.Offset(neck.left, neck.top),
                             size = androidx.compose.ui.geometry.Size(neck.width, neck.height)
                         )

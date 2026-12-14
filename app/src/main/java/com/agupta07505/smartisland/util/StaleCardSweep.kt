@@ -22,6 +22,9 @@ object StaleCardSweep {
 
     fun keysToDrop(cards: List<IslandNotification>, activeKeys: Set<String>): List<String> =
         cards.filter {
-            it.mode in SHADE_RESIDENT_MODES && it.key.isNotEmpty() && it.key !in activeKeys && it.key !in ISLAND_OWN_KEYS
+            // Demo cards never reach the system shade on purpose (see DemoEvents), so the shade sweep must not treat
+            // them as stuck and wipe a demo the user is still looking at.
+            it.mode in SHADE_RESIDENT_MODES && it.key.isNotEmpty() && it.key !in activeKeys &&
+                it.key !in ISLAND_OWN_KEYS && !DemoEvents.isDemoKey(it.key)
         }.map { it.key }
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import com.agupta07505.smartisland.data.SmartIslandSettings
 
@@ -109,6 +110,14 @@ fun rememberSystemDark(): Boolean {
 @Composable
 fun rememberIslandPalette(settings: SmartIslandSettings): IslandPalette {
     val systemDark = rememberSystemDark()
-    val light = ExpandedThemeRules.isLight(settings.expandedTheme, systemDark)
+    val light = if (settings.hyperOsIslandStyle) {
+        when {
+            settings.hyperOsLightDesign -> true
+            settings.hyperOsAccentDesign -> Color(settings.hyperOsIslandColor).luminance() >= 0.179f
+            else -> false
+        }
+    } else {
+        ExpandedThemeRules.isLight(settings.expandedTheme, systemDark)
+    }
     return remember(light) { IslandPalette.of(light) }
 }

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.agupta07505.smartisland.data.SmartIslandSettings
 import com.agupta07505.smartisland.model.IslandNotification
+import com.agupta07505.smartisland.ui.glass.islandGlassStyle
 
 /** Collapsed: the secondary circle. Expanded with 2 cards: the same item morphs into a full-size pill. */
 @Composable
@@ -42,10 +43,13 @@ internal fun SecondaryBubble(
     cb: IslandCallbacks,
     ui: IslandInteractionState
 ) {
-    if (!settings.enableNotchMode && secondary.secondaryShown &&
-        secondary.secondaryNotification != null
-    ) {
+    if (!settings.enableNotchMode && secondary.secondaryShown && secondary.secondaryNotification != null) {
         val bubbleMerge = settings.mergeStyleKind() == com.agupta07505.smartisland.util.MergeStyle.BUBBLE
+        // The auxiliary cutout gets the same translucency and rim as the pill, so the two read as one material.
+        val palette = com.agupta07505.smartisland.ui.expanded.LocalIslandPalette.current
+
+        val bubbleGlass = settings.islandGlassEnabled
+
         // The outline is built where it is drawn (graphicsLayer blocks below), so the springs behind it do not
         // recompose this function on every frame.
         val bubbleShape: () -> androidx.compose.ui.graphics.Shape = {
@@ -123,7 +127,23 @@ internal fun SecondaryBubble(
                     shape = bubbleShape()
                     clip = true
                 }
-                .background(layout.pillBackgroundColor.copy(alpha = settings.opacity))
+                .background(
+                    if (bubbleGlass) Color.Transparent
+                    else layout.pillBackgroundColor.copy(alpha = settings.opacity)
+                )
+                .then(
+                    when {
+                        bubbleGlass -> Modifier.islandLiquidGlass(
+                            shape = { bubbleShape() },
+                            dark = !palette.isLight,
+                            style = islandGlassStyle(settings.hyperOsGlassStyle),
+                            amount = settings.hyperOsGlassAmount,
+                            surfaceAlpha = settings.opacity,
+                            expandedFraction = { if (cb.currentExpanded) 1f else 0f }
+                        )
+                        else -> Modifier
+                    }
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -141,7 +161,9 @@ internal fun SecondaryBubble(
                     if (secondary.secondaryIndex >= 0) {
                         onPageSelected(secondary.secondaryIndex)
                     }
-                    if (!cb.currentExpanded) {
+                    // The guide's table: the auxiliary circle only moves to the next activity; it does not expand the
+                    // island. Every other setup keeps the tap that also opens the card.
+                    if (!cb.currentExpanded && !cb.currentGuideGestures) {
                         cb.currentOnToggle()
                     }
                 },

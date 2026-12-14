@@ -44,6 +44,8 @@ internal class IslandCallbacks(
     private val onCardBack: State<() -> Boolean>,
     private val expanded: State<Boolean>,
     private val settings: State<SmartIslandSettings>,
+    private val guideGesturesState: State<Boolean>,
+    private val guideModeState: State<String>,
     private val notifications: State<List<IslandNotification>>,
     private val selectedIndex: State<Int>
 ) {
@@ -74,6 +76,10 @@ internal class IslandCallbacks(
     val currentOnCardBack: () -> Boolean get() = onCardBack.value
     val currentExpanded: Boolean get() = expanded.value
     val currentSettings: SmartIslandSettings get() = settings.value
+    /** The guide's island navigation (see IslandNavSettings). */
+    val currentGuideGestures: Boolean get() = guideGesturesState.value
+    /** The guide's gesture mode (GuideMode.id): which column of its gesture table the island follows. */
+    val currentGuideMode: String get() = guideModeState.value
     val currentNotifications: List<IslandNotification> get() = notifications.value
     val currentSelectedIndex: Int get() = selectedIndex.value
 }
@@ -107,6 +113,8 @@ internal fun rememberIslandCallbacks(
     onCardBack: () -> Boolean,
     expanded: Boolean,
     settings: SmartIslandSettings,
+    guideGestures: Boolean,
+    guideMode: String,
     notifications: List<IslandNotification>,
     safeIndex: Int
 ): IslandCallbacks {
@@ -137,6 +145,8 @@ internal fun rememberIslandCallbacks(
     val onCardBackState = rememberUpdatedState(onCardBack)
     val expandedState = rememberUpdatedState(expanded)
     val settingsState = rememberUpdatedState(settings)
+    val guideGesturesState = rememberUpdatedState(guideGestures)
+    val guideModeState = rememberUpdatedState(guideMode)
     val notificationsState = rememberUpdatedState(notifications)
     val selectedIndexState = rememberUpdatedState(safeIndex)
     return remember {
@@ -168,6 +178,8 @@ internal fun rememberIslandCallbacks(
             onCardBack = onCardBackState,
             expanded = expandedState,
             settings = settingsState,
+            guideGesturesState = guideGesturesState,
+            guideModeState = guideModeState,
             notifications = notificationsState,
             selectedIndex = selectedIndexState
         )

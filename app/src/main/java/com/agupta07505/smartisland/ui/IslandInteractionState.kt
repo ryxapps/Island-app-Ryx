@@ -115,6 +115,9 @@ internal class IslandInteractionState {
      * does not move under the finger.
      */
     var cardDragX by mutableFloatStateOf(0f)
+
+    /** 0 to 1: fade-in of the card after the top capsule changed the activity. */
+    val syncFade = androidx.compose.animation.core.Animatable(1f)
     /**
      * The swap of a swipe that brought another card, 0 at the lift to 1 when the new card has arrived (one spring).
      */

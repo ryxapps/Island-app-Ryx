@@ -7,6 +7,26 @@
 
 package com.agupta07505.smartisland.ui.glass
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.ColumnScope
@@ -95,7 +115,13 @@ fun glassSwitchColors(): SwitchColors =
         SwitchDefaults.colors()
     }
 
+/**
+ * The app's switch, drawn in the HyperOS 4 style: a 52 x 32 pill whose track blends from the glass-grey of "off" into the
+ * accent (with a soft sheen on the glass theme), and a white thumb that squashes wider while the finger is down and
+ * rides a lightly bouncing spring to the other side. Every screen imports this one, so they all switch the same way.
+ */
 @Composable
+@Suppress("UNUSED_PARAMETER")
 fun Switch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
@@ -105,13 +131,78 @@ fun Switch(
     colors: SwitchColors = glassSwitchColors(),
     interactionSource: MutableInteractionSource? = null
 ) {
-    androidx.compose.material3.Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        thumbContent = thumbContent,
-        enabled = enabled,
-        colors = colors,
-        interactionSource = interactionSource
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val glass = LocalLiquidGlass.current
+    val scheme = MaterialTheme.colorScheme
+    val animationsOff = com.agupta07505.smartisland.util.SystemAnimScale.animationsOff()
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (animationsOff) snap() else spring(dampingRatio = 0.64f, stiffness = 520f),
+        label = "hyperSwitchProgress"
     )
+    val squash by animateFloatAsState(
+        targetValue = if (pressed && enabled) 1f else 0f,
+        animationSpec = if (animationsOff) snap() else spring(dampingRatio = 0.7f, stiffness = 900f),
+        label = "hyperSwitchSquash"
+    )
+    val share = progress.coerceIn(0f, 1f)
+    val offTrack = if (glass) scheme.onSurface.copy(alpha = 0.16f) else scheme.surfaceContainerHighest
+    val trackColor = lerp(offTrack, scheme.primary, share)
+    val trackWidth = 52.dp
+    val trackHeight = 32.dp
+    val inset = 3.dp
+    val thumbHeight = trackHeight - inset * 2
+    val thumbWidth = thumbHeight + 6.dp * squash
+    val thumbX = inset + (trackWidth - inset * 2 - thumbWidth) * progress
+
+    Box(
+        modifier = modifier
+            .then(
+                if (onCheckedChange != null) {
+                    Modifier.toggleable(
+                        value = checked,
+                        enabled = enabled,
+                        role = Role.Switch,
+                        interactionSource = source,
+                        indication = null,
+                        onValueChange = onCheckedChange
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+            .size(trackWidth, trackHeight)
+            .clip(CircleShape)
+            .background(trackColor)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (glass) 0.12f + 0.20f * share else 0.12f * share),
+                        Color.Transparent
+                    )
+                )
+            )
+            .border(1.5.dp, scheme.outline.copy(alpha = 0.55f * (1f - share)), CircleShape)
+            // Liquid-glass rim: a bright edge along the top of the track that fades down, on and off.
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = if (glass) 0.45f else 0f), Color.Transparent)),
+                CircleShape
+            )
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbX, y = inset)
+                .size(width = thumbWidth, height = thumbHeight)
+                .shadow(if (glass) 3.dp else 1.dp, CircleShape, clip = false)
+                .background(
+                    if (glass) Brush.verticalGradient(listOf(Color.White, Color(0xFFE9ECF2)))
+                    else Brush.verticalGradient(listOf(Color.White, Color.White)),
+                    CircleShape
+                )
+                .border(0.5.dp, Color.Black.copy(alpha = 0.10f), CircleShape)
+        )
+    }
 }

@@ -26,6 +26,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -105,7 +106,19 @@ class SmartIslandSettingsRepository(private val context: Context) {
         val NormalNotificationSoundUri = stringPreferencesKey("normal_notification_sound_uri")
         val DisabledEvents = stringSetPreferencesKey("disabled_events")
         val HideWhenIdle = booleanPreferencesKey("hide_when_idle")
+        // Island navigation and reminders: their own keys, never the design id (see IslandNavSettings).
+        val NavGuideGestures = booleanPreferencesKey("nav_guide_gestures")
+        val NavGuideMode = stringPreferencesKey("nav_guide_mode")
+        val NavGlassLevel = stringPreferencesKey("nav_glass_level")
+        val NavExpansionCapsuleSize = stringPreferencesKey("nav_expansion_capsule_size")
+        val NavExpansionCapsuleCustomWidth = intPreferencesKey("nav_expansion_capsule_custom_width_dp")
+        val NavKeepExpanded = stringSetPreferencesKey("nav_keep_expanded")
+        val NavReminderPackages = stringSetPreferencesKey("nav_reminder_packages")
+        val NavReminderConversations = stringSetPreferencesKey("nav_reminder_conversations")
+        val NavReminderMinutes = intPreferencesKey("nav_reminder_minutes")
+        val NavBagMigrated = booleanPreferencesKey("nav_bag_migrated")
         val AutoHidePill = booleanPreferencesKey("auto_hide_pill")
+        val StickyIsland = booleanPreferencesKey("sticky_island")
         val AutoHideTimeoutSeconds = intPreferencesKey("auto_hide_timeout_seconds")
         val ShowInLandscape = booleanPreferencesKey("show_in_landscape")
         val AutoExpandOnNotification = booleanPreferencesKey("auto_expand_on_notification")
@@ -129,13 +142,11 @@ class SmartIslandSettingsRepository(private val context: Context) {
         val NotificationHistoryRetentionHours = intPreferencesKey("notification_history_retention_hours")
         val HistoryExcludedPackages = stringSetPreferencesKey("history_excluded_packages")
         val ShowBluetoothBattery = booleanPreferencesKey("show_bluetooth_battery")
-        val EnableBatteryMode = booleanPreferencesKey("enable_battery_mode")
         val EnableNotificationCooldown = booleanPreferencesKey("enable_notification_cooldown")
         val NotificationCooldownDurationMinutes = intPreferencesKey("notification_cooldown_duration_minutes")
         val NotificationCooldownThreshold = intPreferencesKey("notification_cooldown_threshold")
         val NotificationCooldownExcludedPackages = stringSetPreferencesKey("notification_cooldown_excluded_packages")
         val NotificationCooldownSystemEvents = stringSetPreferencesKey("notification_cooldown_system_events")
-        val DeveloperModeEnabled = booleanPreferencesKey("developer_mode_enabled")
         val RecordLogs = booleanPreferencesKey("record_logs")
         val FaceUnlockMode = stringPreferencesKey("face_unlock_mode")
         val FaceIdStyle = stringPreferencesKey("face_id_style")
@@ -158,10 +169,8 @@ class SmartIslandSettingsRepository(private val context: Context) {
         val SwipeUpAction = stringPreferencesKey("swipe_up_action")
         val SwipeHoldUpAction = stringPreferencesKey("swipe_hold_up_action")
         val SwipeDownAction = stringPreferencesKey("swipe_down_action")
-        val SwipeDownCollapsedAction = stringPreferencesKey("swipe_down_collapsed_action")
         val SwipeLeftAction = stringPreferencesKey("swipe_left_action")
         val SwipeRightAction = stringPreferencesKey("swipe_right_action")
-        val SwipeHorizontalCollapsedAction = stringPreferencesKey("swipe_horizontal_collapsed_action")
         val EnablePillSwipeActions = booleanPreferencesKey("enable_pill_swipe_actions")
         val PillSwipeUpAction = stringPreferencesKey("pill_swipe_up_action")
         val PillSwipeDownAction = stringPreferencesKey("pill_swipe_down_action")
@@ -465,6 +474,7 @@ class SmartIslandSettingsRepository(private val context: Context) {
                     ?: defaults.disabledEvents,
                 hideWhenIdle = prefs[Keys.HideWhenIdle] ?: defaults.hideWhenIdle,
                 autoHidePill = prefs[Keys.AutoHidePill] ?: defaults.autoHidePill,
+                stickyIsland = prefs[Keys.StickyIsland] ?: defaults.stickyIsland,
                 autoHideTimeoutSeconds = prefs[Keys.AutoHideTimeoutSeconds] ?: defaults.autoHideTimeoutSeconds,
                 showInLandscape = prefs[Keys.ShowInLandscape] ?: defaults.showInLandscape,
                 autoExpandOnNotification = prefs[Keys.AutoExpandOnNotification] ?: defaults.autoExpandOnNotification,
@@ -502,13 +512,11 @@ class SmartIslandSettingsRepository(private val context: Context) {
                 notificationHistoryRetentionHours = prefs[Keys.NotificationHistoryRetentionHours] ?: defaults.notificationHistoryRetentionHours,
                 historyExcludedPackages = prefs[Keys.HistoryExcludedPackages] ?: defaults.historyExcludedPackages,
                 showBluetoothBattery = prefs[Keys.ShowBluetoothBattery] ?: defaults.showBluetoothBattery,
-                enableBatteryMode = prefs[Keys.EnableBatteryMode] ?: defaults.enableBatteryMode,
                 enableNotificationCooldown = prefs[Keys.EnableNotificationCooldown] ?: defaults.enableNotificationCooldown,
                 notificationCooldownDurationMinutes = prefs[Keys.NotificationCooldownDurationMinutes] ?: defaults.notificationCooldownDurationMinutes,
                 notificationCooldownThreshold = prefs[Keys.NotificationCooldownThreshold] ?: defaults.notificationCooldownThreshold,
                 notificationCooldownExcludedPackages = prefs[Keys.NotificationCooldownExcludedPackages] ?: defaults.notificationCooldownExcludedPackages,
                 notificationCooldownSystemEvents = prefs[Keys.NotificationCooldownSystemEvents] ?: defaults.notificationCooldownSystemEvents,
-                developerModeEnabled = prefs[Keys.DeveloperModeEnabled] ?: defaults.developerModeEnabled,
                 recordLogs = prefs[Keys.RecordLogs] ?: defaults.recordLogs,
                 faceUnlockMode = prefs[Keys.FaceUnlockMode]?.takeIf { it in setOf("face_only", "any") } ?: defaults.faceUnlockMode,
                 faceIdStyle = prefs[Keys.FaceIdStyle]?.takeIf { it in setOf("square", "cutout", "square_tick") } ?: defaults.faceIdStyle,
@@ -525,7 +533,7 @@ class SmartIslandSettingsRepository(private val context: Context) {
                 enableNotchMode = prefs[Keys.EnableNotchMode] ?: defaults.enableNotchMode,
                 hyperOsIslandStyle = prefs[Keys.HyperOsIslandStyle] ?: com.agupta07505.smartisland.util.OemDeviceRules.isMiuiOrHyperOs(prefs[Keys.DeviceType]),
                 hyperOsMessagingExpansion = "capsule",
-                hyperOsIslandDesign = prefs[Keys.HyperOsIslandDesign]?.takeIf { it == "dark" || it == "accent" } ?: defaults.hyperOsIslandDesign,
+                hyperOsIslandDesign = prefs[Keys.HyperOsIslandDesign]?.takeIf { isValidHyperOsDesign(it) } ?: defaults.hyperOsIslandDesign,
                 hyperOsIslandColor = validColor(prefs[Keys.HyperOsIslandColor], defaults.hyperOsIslandColor),
                 cameraCutoutManual = prefs[Keys.CameraCutoutManual] ?: defaults.cameraCutoutManual,
                 cameraCutoutX = validDimension(prefs[Keys.CameraCutoutX], defaults.cameraCutoutX, SmartIslandSettings.MIN_X_OFFSET, SmartIslandSettings.MAX_X_OFFSET),
@@ -535,14 +543,10 @@ class SmartIslandSettingsRepository(private val context: Context) {
                 enableSwipeActions = prefs[Keys.EnableSwipeActions] ?: defaults.enableSwipeActions,
                 swipeUpAction = prefs[Keys.SwipeUpAction] ?: defaults.swipeUpAction,
                 swipeHoldUpAction = prefs[Keys.SwipeHoldUpAction] ?: defaults.swipeHoldUpAction,
-                swipeDownAction = prefs[Keys.SwipeDownAction] ?: defaults.swipeDownAction,
-                swipeDownCollapsedAction = prefs[Keys.SwipeDownCollapsedAction] ?: defaults.swipeDownCollapsedAction,
                 swipeLeftAction = prefs[Keys.SwipeLeftAction] ?: defaults.swipeLeftAction,
                 swipeRightAction = prefs[Keys.SwipeRightAction] ?: defaults.swipeRightAction,
-                swipeHorizontalCollapsedAction = prefs[Keys.SwipeHorizontalCollapsedAction] ?: defaults.swipeHorizontalCollapsedAction,
                 enablePillSwipeActions = prefs[Keys.EnablePillSwipeActions] ?: defaults.enablePillSwipeActions,
                 pillSwipeUpAction = prefs[Keys.PillSwipeUpAction] ?: defaults.pillSwipeUpAction,
-                pillSwipeDownAction = prefs[Keys.PillSwipeDownAction] ?: defaults.pillSwipeDownAction,
                 pillSwipeLeftAction = prefs[Keys.PillSwipeLeftAction] ?: defaults.pillSwipeLeftAction,
                 pillSwipeRightAction = prefs[Keys.PillSwipeRightAction] ?: defaults.pillSwipeRightAction,
                 longPressAction = prefs[Keys.LongPressAction] ?: defaults.longPressAction,
@@ -992,7 +996,18 @@ class SmartIslandSettingsRepository(private val context: Context) {
     }
 
     suspend fun setPriorityNotificationConversations(value: Set<String>) = editSafely {
-        it[Keys.PriorityNotificationConversations] = value.filter { key -> key.length <= 255 }.toSet()
+        val appEntries = (it[Keys.PriorityNotificationConversations] ?: emptySet())
+            .filter { key -> key.startsWith(PRIORITY_NOTIFICATION_APP_PREFIX) }
+        it[Keys.PriorityNotificationConversations] = value.conversationPriorityKeys()
+            .filter { key -> key.length <= 255 }
+            .toSet() + appEntries
+    }
+
+    suspend fun setPriorityNotificationApp(packageName: String, enabled: Boolean) = editSafely { prefs ->
+        if (packageName.isBlank() || packageName.length > MAX_PACKAGE_NAME_LENGTH) return@editSafely
+        val entry = priorityNotificationAppEntry(packageName)
+        val current = prefs[Keys.PriorityNotificationConversations] ?: emptySet()
+        prefs[Keys.PriorityNotificationConversations] = if (enabled) current + entry else current - entry
     }
 
     suspend fun setIgnoredNotificationConversations(value: Set<String>) = editSafely {
@@ -1030,8 +1045,111 @@ class SmartIslandSettingsRepository(private val context: Context) {
     suspend fun setHideWhenIdle(value: Boolean) = editSafely {
         it[Keys.HideWhenIdle] = value
     }
+    /**
+     * The island navigation and reminder settings in their own flow, so a design change or a backup restore never
+     * touches them (they were packed in the design id before; [migrateLegacyNavBagOnce] moves that over once).
+     */
+    val navSettings: Flow<IslandNavSettings> = context.smartIslandDataStore.data
+        .onStart { migrateLegacyNavBagOnce() }
+        .catch { error ->
+            if (error is IOException) {
+                Log.e(TAG, "Unable to read navigation settings; using safe defaults", error)
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            val defaults = IslandNavSettings.Default
+            IslandNavSettings(
+                guideGestures = prefs[Keys.NavGuideGestures] ?: defaults.guideGestures,
+                guideMode = com.agupta07505.smartisland.model.GuideMode
+                    .fromId(prefs[Keys.NavGuideMode] ?: defaults.guideMode).id,
+                glassLevel = com.agupta07505.smartisland.model.GlassLevel
+                    .fromId(prefs[Keys.NavGlassLevel] ?: defaults.glassLevel).id,
+                expansionCapsuleSize = (prefs[Keys.NavExpansionCapsuleSize] ?: defaults.expansionCapsuleSize)
+                    .takeIf { it in setOf("hyperos", "ryx", "custom") } ?: defaults.expansionCapsuleSize,
+                expansionCapsuleCustomWidthDp = (prefs[Keys.NavExpansionCapsuleCustomWidth] ?: defaults.expansionCapsuleCustomWidthDp)
+                    .coerceIn(112, 360),
+                keepExpandedPackages = prefs[Keys.NavKeepExpanded] ?: defaults.keepExpandedPackages,
+                reminderPackages = prefs[Keys.NavReminderPackages] ?: defaults.reminderPackages,
+                reminderConversations = prefs[Keys.NavReminderConversations] ?: defaults.reminderConversations,
+                reminderMinutes = (prefs[Keys.NavReminderMinutes] ?: defaults.reminderMinutes).coerceIn(1, 30)
+            )
+        }
+        .distinctUntilChanged()
+
+    /**
+     * One-time move of the settings that used to be packed in the design id (`n:` segment). The design keeps its look,
+     * style and frost; the packed values become their own keys and the segment is removed from the id.
+     */
+    private suspend fun migrateLegacyNavBagOnce() {
+        val prefs = runCatching { context.smartIslandDataStore.data.first() }.getOrNull() ?: return
+        if (prefs[Keys.NavBagMigrated] == true) return
+        val design = prefs[Keys.HyperOsIslandDesign].orEmpty()
+        val bag = if (design.contains("n:")) hyperOsNavBag(design) else ""
+        editSafely {
+            if (it[Keys.NavBagMigrated] == true) return@editSafely
+            if (bag.isNotEmpty()) {
+                it[Keys.NavGuideGestures] = navBagFlag(bag, NAV_TAG_GUIDE, true)
+                it[Keys.NavKeepExpanded] = navBagSet(bag, NAV_TAG_KEEP)
+                it[Keys.NavReminderPackages] = navBagSet(bag, NAV_TAG_REMIND)
+                it[Keys.NavReminderConversations] = navBagSet(bag, NAV_TAG_REMIND_CONV)
+                it[Keys.NavReminderMinutes] = navBagInt(bag, NAV_TAG_REMIND_MIN, 2).coerceIn(1, 30)
+            }
+            if (design.contains("n:")) it[Keys.HyperOsIslandDesign] = hyperOsDesignWithNavBag(design, "")
+            it[Keys.NavBagMigrated] = true
+        }
+    }
+
+    suspend fun setGuideGestures(value: Boolean) = editSafely {
+        it[Keys.NavGuideGestures] = value
+    }
+    suspend fun setGuideMode(value: String) = editSafely {
+        it[Keys.NavGuideMode] = com.agupta07505.smartisland.model.GuideMode.fromId(value).id
+    }
+    suspend fun setGlassLevel(value: String) = editSafely {
+        it[Keys.NavGlassLevel] = com.agupta07505.smartisland.model.GlassLevel.fromId(value).id
+    }
+    suspend fun setExpansionCapsuleSize(value: String) = editSafely {
+        it[Keys.NavExpansionCapsuleSize] = value.takeIf { it in setOf("hyperos", "ryx", "custom") } ?: "hyperos"
+    }
+    suspend fun setExpansionCapsuleCustomWidthDp(value: Int) = editSafely {
+        it[Keys.NavExpansionCapsuleCustomWidth] = value.coerceIn(112, 360)
+    }
+    suspend fun setKeepExpandedPackages(value: Set<String>) = editSafely {
+        it[Keys.NavKeepExpanded] = value.filter { pkg -> pkg.isNotBlank() && pkg.length <= MAX_PACKAGE_NAME_LENGTH }.toSet()
+    }
+    suspend fun setReminderPackages(value: Set<String>) = editSafely {
+        it[Keys.NavReminderPackages] = value.filter { pkg -> pkg.isNotBlank() && pkg.length <= MAX_PACKAGE_NAME_LENGTH }.toSet()
+    }
+    suspend fun setReminderConversations(value: Set<String>) = editSafely {
+        it[Keys.NavReminderConversations] = value.filter { key -> key.isNotBlank() && key.length <= 255 }.toSet()
+    }
+    suspend fun setReminderMinutes(value: Int) = editSafely {
+        it[Keys.NavReminderMinutes] = value.coerceIn(1, 30)
+    }
+
+    /** Restores the navigation and reminder block of a backup (see IslandNavSettings.toJson). */
+    suspend fun restoreNavSettings(nav: IslandNavSettings) = editSafely {
+        // Restored values are authoritative. If the first navSettings collector starts after this
+        // edit, it must not migrate an older design-id payload over the restored values.
+        it[Keys.NavBagMigrated] = true
+        it[Keys.NavGuideGestures] = nav.guideGestures
+        it[Keys.NavGuideMode] = com.agupta07505.smartisland.model.GuideMode.fromId(nav.guideMode).id
+        it[Keys.NavGlassLevel] = com.agupta07505.smartisland.model.GlassLevel.fromId(nav.glassLevel).id
+        it[Keys.NavExpansionCapsuleSize] = nav.expansionCapsuleSize
+        it[Keys.NavExpansionCapsuleCustomWidth] = nav.expansionCapsuleCustomWidthDp.coerceIn(112, 360)
+        it[Keys.NavKeepExpanded] = nav.keepExpandedPackages
+        it[Keys.NavReminderPackages] = nav.reminderPackages
+        it[Keys.NavReminderConversations] = nav.reminderConversations
+        it[Keys.NavReminderMinutes] = nav.reminderMinutes.coerceIn(1, 30)
+    }
     suspend fun setAutoHidePill(value: Boolean) = editSafely {
         it[Keys.AutoHidePill] = value
+    }
+    suspend fun setStickyIsland(value: Boolean) = editSafely {
+        it[Keys.StickyIsland] = value
     }
     suspend fun setAutoHideTimeoutSeconds(value: Int) = editSafely {
         it[Keys.AutoHideTimeoutSeconds] = value.coerceIn(1, 120)
@@ -1442,10 +1560,30 @@ class SmartIslandSettingsRepository(private val context: Context) {
         it[Keys.HyperOsMessagingExpansion] = if (value == "regular") "regular" else "capsule"
     }
     suspend fun setHyperOsIslandDesign(value: String) = editSafely {
-        it[Keys.HyperOsIslandDesign] = if (value == "accent") "accent" else "dark"
+        val current = it[Keys.HyperOsIslandDesign] ?: SmartIslandSettings.Default.hyperOsIslandDesign
+        val glassEnabled = !hyperOsDesignBase(current).endsWith("_clear")
+        val base = when (value) {
+            "accent" -> "accent"
+            "light" -> "light"
+            else -> "dark"
+        }
+        // Keeps the Liquid Glass on/off state, style and frost encoded next to the look.
+        it[Keys.HyperOsIslandDesign] = hyperOsDesignWith(base, glassEnabled, current)
+    }
+    suspend fun setHyperOsLiquidGlassEnabled(value: Boolean) = editSafely {
+        val current = it[Keys.HyperOsIslandDesign] ?: SmartIslandSettings.Default.hyperOsIslandDesign
+        it[Keys.HyperOsIslandDesign] = hyperOsDesignWith(hyperOsDesignBase(current), value, current)
     }
     suspend fun setHyperOsIslandColor(value: Long) = editSafely {
         it[Keys.HyperOsIslandColor] = validColor(value, SmartIslandSettings.Default.hyperOsIslandColor)
+    }
+    suspend fun setHyperOsGlassStyle(value: String) = editSafely {
+        val current = it[Keys.HyperOsIslandDesign] ?: SmartIslandSettings.Default.hyperOsIslandDesign
+        it[Keys.HyperOsIslandDesign] = hyperOsDesignWithStyle(current, value)
+    }
+    suspend fun setHyperOsGlassAmount(value: Float) = editSafely {
+        val current = it[Keys.HyperOsIslandDesign] ?: SmartIslandSettings.Default.hyperOsIslandDesign
+        it[Keys.HyperOsIslandDesign] = hyperOsDesignWithAmount(current, value)
     }
     suspend fun setCameraCutoutManual(value: Boolean) = editSafely {
         it[Keys.CameraCutoutManual] = value
@@ -1595,20 +1733,7 @@ class SmartIslandSettingsRepository(private val context: Context) {
             SmartIslandSettings.MIN_OPACITY,
             SmartIslandSettings.MAX_OPACITY
         )
-        prefs[Keys.PillColor] = validColor(settings.pillColor, SmartIslandSettings.Default.pillColor)
-        prefs[Keys.BatteryColor] = validColor(settings.batteryColor, SmartIslandSettings.Default.batteryColor)
-        prefs[Keys.NotificationDotColor] = validColor(settings.notificationDotColor, SmartIslandSettings.Default.notificationDotColor)
-        prefs[Keys.MusicVisualizerColor] = validColor(settings.musicVisualizerColor, SmartIslandSettings.Default.musicVisualizerColor)
-        prefs[Keys.HotspotColor] = validColor(settings.hotspotColor, SmartIslandSettings.Default.hotspotColor)
-        prefs[Keys.CallColor] = validColor(settings.callColor, SmartIslandSettings.Default.callColor)
-        prefs[Keys.LiveActivityColor] = validColor(settings.liveActivityColor, SmartIslandSettings.Default.liveActivityColor)
-        prefs[Keys.TransferColor] = validColor(settings.transferColor, SmartIslandSettings.Default.transferColor)
-        prefs[Keys.NavigationColor] = validColor(settings.navigationColor, SmartIslandSettings.Default.navigationColor)
-        prefs[Keys.BluetoothColor] = validColor(settings.bluetoothColor, SmartIslandSettings.Default.bluetoothColor)
-        prefs[Keys.FlashlightColor] = validColor(settings.flashlightColor, SmartIslandSettings.Default.flashlightColor)
-        prefs[Keys.ScreenRecordingColor] = validColor(settings.screenRecordingColor, SmartIslandSettings.Default.screenRecordingColor)
-        prefs[Keys.TimerColor] = validColor(settings.timerColor, SmartIslandSettings.Default.timerColor)
-        prefs[Keys.StopwatchColor] = validColor(settings.stopwatchColor, SmartIslandSettings.Default.stopwatchColor)
+        writeColorPrefs(prefs, settings)
         prefs[Keys.EnableAppShortcuts] = settings.enableAppShortcuts
         writePinnedApps(prefs, settings.shortcutPackages)
         prefs[Keys.ShowRecentApps] = settings.showRecentApps
@@ -1644,6 +1769,7 @@ class SmartIslandSettingsRepository(private val context: Context) {
             .toSet()
         prefs[Keys.HideWhenIdle] = settings.hideWhenIdle
         prefs[Keys.AutoHidePill] = settings.autoHidePill
+        prefs[Keys.StickyIsland] = settings.stickyIsland
         prefs[Keys.AutoHideTimeoutSeconds] = settings.autoHideTimeoutSeconds.coerceIn(1, 120)
         prefs[Keys.ShowInLandscape] = settings.showInLandscape
         prefs[Keys.AutoExpandOnNotification] = settings.autoExpandOnNotification
@@ -1683,13 +1809,11 @@ class SmartIslandSettingsRepository(private val context: Context) {
             .filter { it.isNotBlank() && it.length <= MAX_PACKAGE_NAME_LENGTH }
             .toSet()
         prefs[Keys.ShowBluetoothBattery] = settings.showBluetoothBattery
-        prefs[Keys.EnableBatteryMode] = settings.enableBatteryMode
         prefs[Keys.EnableNotificationCooldown] = settings.enableNotificationCooldown
         prefs[Keys.NotificationCooldownDurationMinutes] = settings.notificationCooldownDurationMinutes
         prefs[Keys.NotificationCooldownThreshold] = settings.notificationCooldownThreshold
         prefs[Keys.NotificationCooldownExcludedPackages] = settings.notificationCooldownExcludedPackages
         prefs[Keys.NotificationCooldownSystemEvents] = settings.notificationCooldownSystemEvents
-        prefs[Keys.DeveloperModeEnabled] = settings.developerModeEnabled
         prefs[Keys.RecordLogs] = settings.recordLogs
         prefs[Keys.FaceUnlockMode] = settings.faceUnlockMode
         prefs[Keys.FaceIdStyle] = settings.faceIdStyle
@@ -1715,14 +1839,10 @@ class SmartIslandSettingsRepository(private val context: Context) {
         prefs[Keys.EnableSwipeActions] = settings.enableSwipeActions
         prefs[Keys.SwipeUpAction] = settings.swipeUpAction
         prefs[Keys.SwipeHoldUpAction] = settings.swipeHoldUpAction
-        prefs[Keys.SwipeDownAction] = settings.swipeDownAction
-        prefs[Keys.SwipeDownCollapsedAction] = settings.swipeDownCollapsedAction
         prefs[Keys.SwipeLeftAction] = settings.swipeLeftAction
         prefs[Keys.SwipeRightAction] = settings.swipeRightAction
-        prefs[Keys.SwipeHorizontalCollapsedAction] = settings.swipeHorizontalCollapsedAction
         prefs[Keys.EnablePillSwipeActions] = settings.enablePillSwipeActions
         prefs[Keys.PillSwipeUpAction] = settings.pillSwipeUpAction
-        prefs[Keys.PillSwipeDownAction] = settings.pillSwipeDownAction
         prefs[Keys.PillSwipeLeftAction] = settings.pillSwipeLeftAction
         prefs[Keys.PillSwipeRightAction] = settings.pillSwipeRightAction
         prefs[Keys.LongPressAction] = settings.longPressAction
@@ -1892,9 +2012,33 @@ class SmartIslandSettingsRepository(private val context: Context) {
     }
 
     suspend fun resetAllSettings() {
-        restoreSettings(SmartIslandSettings.Default.copy(welcomeDialogShown = true))
+        // No copy(welcomeDialogShown = true) here: with this many fields D8 emits a copy$default invocation whose
+        // register count ART's verifier rejects, which rejected the whole repository class (VerifyError at launch).
+        restoreSettings(SmartIslandSettings.Default)
+        editSafely { prefs -> prefs[Keys.WelcomeDialogShown] = true }
         // A restore leaves the weather API key alone (backups never hold it), so a factory reset clears it explicitly.
         setWeatherCustomKey("")
+    }
+
+    /**
+     * The colour keys of [restoreSettings], kept in their own method: the whole settings write was one method big
+     * enough for D8 to emit bytecode ART's verifier rejects (a VerifyError on the repository class at launch).
+     */
+    private fun writeColorPrefs(prefs: MutablePreferences, settings: SmartIslandSettings) {
+        prefs[Keys.PillColor] = validColor(settings.pillColor, SmartIslandSettings.Default.pillColor)
+        prefs[Keys.BatteryColor] = validColor(settings.batteryColor, SmartIslandSettings.Default.batteryColor)
+        prefs[Keys.NotificationDotColor] = validColor(settings.notificationDotColor, SmartIslandSettings.Default.notificationDotColor)
+        prefs[Keys.MusicVisualizerColor] = validColor(settings.musicVisualizerColor, SmartIslandSettings.Default.musicVisualizerColor)
+        prefs[Keys.HotspotColor] = validColor(settings.hotspotColor, SmartIslandSettings.Default.hotspotColor)
+        prefs[Keys.CallColor] = validColor(settings.callColor, SmartIslandSettings.Default.callColor)
+        prefs[Keys.LiveActivityColor] = validColor(settings.liveActivityColor, SmartIslandSettings.Default.liveActivityColor)
+        prefs[Keys.TransferColor] = validColor(settings.transferColor, SmartIslandSettings.Default.transferColor)
+        prefs[Keys.NavigationColor] = validColor(settings.navigationColor, SmartIslandSettings.Default.navigationColor)
+        prefs[Keys.BluetoothColor] = validColor(settings.bluetoothColor, SmartIslandSettings.Default.bluetoothColor)
+        prefs[Keys.FlashlightColor] = validColor(settings.flashlightColor, SmartIslandSettings.Default.flashlightColor)
+        prefs[Keys.ScreenRecordingColor] = validColor(settings.screenRecordingColor, SmartIslandSettings.Default.screenRecordingColor)
+        prefs[Keys.TimerColor] = validColor(settings.timerColor, SmartIslandSettings.Default.timerColor)
+        prefs[Keys.StopwatchColor] = validColor(settings.stopwatchColor, SmartIslandSettings.Default.stopwatchColor)
     }
 
     private suspend fun editSafely(transform: suspend (MutablePreferences) -> Unit) {

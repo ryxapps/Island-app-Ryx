@@ -77,6 +77,7 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
     // Keys the listener cancelled itself to make them island-only; their island copy stays alive.
     private val suppressedKeys = ConcurrentHashMap<String, Long>()
     @Volatile private var currentSettings = SmartIslandSettings.Default
+    @Volatile private var navSettings = com.agupta07505.smartisland.data.IslandNavSettings.Default
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, error ->
         android.util.Log.e(TAG, "Unhandled notification-listener coroutine failure", error)
     }
@@ -90,6 +91,8 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
     @Inject lateinit var historyRepository: INotificationHistoryRepository
     private var lastHistoryCleanupTime = 0L
     private val cooldownReleaseJobs = ConcurrentHashMap<String, Job>()
+    // Reminders waiting for their delay (per app or per contact): one per card key.
+    private val reminderJobs = ConcurrentHashMap<String, Job>()
     @Volatile private var lastSoundPlayedTimeMs = 0L
     @Volatile private var activeNotificationRingtone: Ringtone? = null
     @Volatile private var notificationSoundWakeLock: android.os.PowerManager.WakeLock? = null
@@ -113,6 +116,11 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
             },
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
         )
+        serviceScope.launch {
+            runSuspendCatchingLogged(TAG, "Navigation settings collector failed") {
+                repository.navSettings.collect { navSettings = it }
+            }
+        }
         serviceScope.launch {
             runSuspendCatchingLogged(TAG, "Settings collector failed") {
                 var wasEnabled: Boolean? = null
@@ -1773,7 +1781,8 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
             existingNotif.title != notifTitle || existingNotif.text != notifText
         val isHyperOsMessagingNotification = settings.hyperOsIslandStyle && mode == IslandMode.Notification &&
             (conversation != null || notification.category == Notification.CATEGORY_MESSAGE ||
-                sbn.packageName in com.agupta07505.smartisland.model.NotificationCounts.KNOWN_CHAT_PACKAGES)
+                sbn.packageName in com.agupta07505.smartisland.model.NotificationCounts.KNOWN_CHAT_PACKAGES ||
+                sbn.packageName in settings.priorityNotificationApps)
         val hasOtherPendingNotification = notificationRepository.notifications.value.any {
             it.key != sbn.key && it.mode == IslandMode.Notification
         }
@@ -1784,9 +1793,10 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
             isInitialSync = isInitialSync,
             isRepost = repostOfShownPost,
             contentChanged = isNewNotif || notificationContentChanged,
-            expansionMode = settings.hyperOsMessagingExpansion,
+            expansionMode = if (sbn.packageName in settings.priorityNotificationApps) "regular"
+                else settings.hyperOsMessagingExpansion,
             hasOtherPendingNotification = hasOtherPendingNotification,
-            appMayExpand = AppEventRules.mayAutoExpand(
+            appMayExpand = sbn.packageName in settings.priorityNotificationApps || AppEventRules.mayAutoExpand(
                 globalAutoExpand = settings.autoExpandOnNotification,
                 noAutoExpandPackages = settings.noAutoExpandPackages,
                 autoExpandPackages = settings.autoExpandPackages,
@@ -1798,6 +1808,7 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
             )
         )
         noteShown(sbn)
+        scheduleReminder(sbn, conversation?.key, isInitialSync, repostOfShownPost)
         notificationRepository.postNotification(
             IslandNotification(
                 key = sbn.key,
@@ -2410,7 +2421,35 @@ class SmartIslandNotificationListenerService : NotificationListenerService() {
         job.invokeOnCompletion { latePictureJobs.remove(key, job) }
     }
 
+    /**
+     * Per-app / per-contact reminder: when the card is still unread after the set delay, the island opens it again
+     * and repeats its alert sound once. A card that left the island in the meantime has nothing to remind.
+     */
+    private fun scheduleReminder(
+        sbn: StatusBarNotification,
+        conversationKey: String?,
+        isInitialSync: Boolean,
+        repost: Boolean
+    ) {
+        if (isInitialSync || repost) return
+        val nav = navSettings
+        val packageWants = sbn.packageName in nav.reminderPackages
+        val conversationWants = conversationKey?.let { it in nav.reminderConversations } == true
+        if (!packageWants && !conversationWants) return
+        if (!AppEventRules.maySound(currentSettings.disabledSoundPackages, sbn.packageName)) return
+        reminderJobs.remove(sbn.key)?.cancel()
+        val job = serviceScope.launch {
+            delay(nav.reminderMinutes.coerceIn(1, 30) * 60_000L)
+            if (notificationRepository.notifications.value.none { it.key == sbn.key }) return@launch
+            notificationRepository.requestAutoExpand(sbn.key)
+            playNotificationSound(sbn)
+        }
+        job.invokeOnCompletion { reminderJobs.remove(sbn.key, job) }
+        reminderJobs[sbn.key] = job
+    }
+
     private fun forceCancelNotification(key: String) {
+        reminderJobs.remove(key)?.cancel()
         // This is an explicit user action, so the island copy must disappear as well.
         // A handler still working on an older post of this key (slow picture read) must not bring the card back.
         callPostGuard.noteRemoved(key, System.currentTimeMillis())

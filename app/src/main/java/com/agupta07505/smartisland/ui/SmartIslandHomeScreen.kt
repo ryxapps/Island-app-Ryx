@@ -22,6 +22,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -36,7 +38,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -46,6 +50,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,7 +61,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -68,7 +75,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -108,9 +118,7 @@ import androidx.compose.material3.ElevatedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.CircularProgressIndicator
@@ -169,6 +177,7 @@ import com.agupta07505.smartisland.di.SmartIslandRepositories
 import com.agupta07505.smartisland.ui.sections.DemoSection
 import com.agupta07505.smartisland.ui.sections.EventTogglesSection
 import com.agupta07505.smartisland.ui.sections.IslandFontPicker
+import com.agupta07505.smartisland.ui.sections.LiquidGlassModeCard
 import com.agupta07505.smartisland.ui.sections.LandscapeSection
 import com.agupta07505.smartisland.ui.sections.OrientationTab
 import com.agupta07505.smartisland.ui.sections.OrientationTabs
@@ -542,11 +551,21 @@ fun SmartIslandHomeScreen(
         bottomBar = {
             if (activeDetailSection == null) {
                 Box(Modifier.graphicsLayer { translationY = refreshContentOffset }) {
+                    // The bar follows the island's glass: Suave / Hielo and the frost regulator set its tint.
+                    val barGlass = settings.hyperOsLiquidGlassEnabled || LocalLiquidGlass.current
+                    val barStyle = com.agupta07505.smartisland.ui.glass.IslandGlassStyle.fromId(settings.hyperOsGlassStyle)
                     StudioBottomNavigationBar(
                         selectedTab = selectedTab,
                         onTabSelected = { tab ->
                             selectStudioTab(tab)
-                        }
+                        },
+                        tint = if (barGlass) {
+                            com.agupta07505.smartisland.ui.glass.islandGlassTint(barStyle, LocalGlassDark.current)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        tintAlpha = if (barGlass) (0.18f + 0.34f * settings.hyperOsGlassAmount).coerceIn(0.18f, 0.52f) else 0.82f,
+                        glass = barGlass
                     )
                 }
             }
@@ -556,12 +575,14 @@ fun SmartIslandHomeScreen(
             targetState = activeDetailSection,
             modifier = Modifier.padding(scaffoldPadding),
             transitionSpec = {
+                // The new screen glides in a third of the width on an ease-out curve while the old one drifts away a
+                // quarter and fades, so the two overlap smoothly instead of sliding a full screen apart.
                 if (transitionDirection == 1) {
-                    (slideInHorizontally(initialOffsetX = { it }) + fadeIn())
-                        .togetherWith(slideOutHorizontally(targetOffsetX = { -it }) + fadeOut())
+                    (slideInHorizontally(tween(360, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(260, delayMillis = 60)))
+                        .togetherWith(slideOutHorizontally(tween(360, easing = FastOutSlowInEasing)) { -it / 4 } + fadeOut(tween(200)))
                 } else {
-                    (slideInHorizontally(initialOffsetX = { -it }) + fadeIn())
-                        .togetherWith(slideOutHorizontally(targetOffsetX = { it }) + fadeOut())
+                    (slideInHorizontally(tween(360, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(260, delayMillis = 60)))
+                        .togetherWith(slideOutHorizontally(tween(360, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(200)))
                 }
             },
             label = "ScreenTransition"
@@ -828,6 +849,7 @@ fun SmartIslandHomeScreen(
                         StudioTab.Settings -> {
                             SettingsOverviewSection(
                                 settings = settings,
+                                repository = resolvedRepository,
                                 searchQuery = searchQuery,
                                 onSearchQueryChange = { searchQuery = it },
                                 onVoiceSearch = { startVoiceSearch(true) },
@@ -1052,11 +1074,23 @@ private fun StudioTopHeader(
             }
         }
 
-        val statusColor = when {
-            !canEnable -> Color(0xFFE88C25)
-            isIslandEnabled -> Color(0xFF0F9F6E)
+        val statusTarget = when {
+            !canEnable -> StatusAmber
+            isIslandEnabled -> StatusGreen
             else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
         }
+        val statusColor by animateColorAsState(statusTarget, tween(300), label = "homeStatusColor")
+        // The dot breathes while the island is running; with nothing to show (or system animations off) it stays still.
+        val pulsing = isIslandEnabled && canEnable && !com.agupta07505.smartisland.util.SystemAnimScale.animationsOff()
+        val statusPulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "homeStatusPulse").animateFloat(
+            initialValue = 1f,
+            targetValue = if (pulsing) 0.35f else 1f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "homeStatusPulseAlpha"
+        )
         val statusText = when {
             !canEnable -> stringResource(R.string.status_setup_needed)
             isIslandEnabled -> stringResource(R.string.status_active)
@@ -1078,6 +1112,7 @@ private fun StudioTopHeader(
                 Box(
                     modifier = Modifier
                         .size(8.dp)
+                        .graphicsLayer { alpha = statusPulse }
                         .background(statusColor, CircleShape)
                 )
                 Text(
@@ -1167,7 +1202,7 @@ private fun HomeMinimalMenu(
                     title = stringResource(R.string.home_permissions_title),
                     subtitle = stringResource(if (canEnable) R.string.home_permissions_ready else R.string.home_permissions_summary),
                     icon = Icons.Rounded.Shield,
-                    iconColor = if (canEnable) BadgeGreen else Color(0xFFE89531),
+                    iconColor = if (canEnable) BadgeGreen else StatusAmber,
                     onClick = onOpenPermissions
                 )
             }
@@ -1438,7 +1473,7 @@ private fun MasterPowerCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onSetupPermissionsClick)
-                    .background(Color(0xFFE88C25).copy(alpha = 0.08f))
+                    .background(StatusAmber.copy(alpha = 0.08f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1449,12 +1484,12 @@ private fun MasterPowerCard(
                     Icon(
                         Icons.Rounded.Warning,
                         contentDescription = null,
-                        tint = Color(0xFFE88C25),
+                        tint = StatusAmber,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = stringResource(R.string.btn_grant_required_permissions),
-                        color = Color(0xFFE88C25),
+                        color = StatusAmber,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -1504,7 +1539,7 @@ private fun ThemeModeSelector(selected: String, onSelected: (String) -> Unit) {
 
 @Composable
 private fun SetupChip(label: String, granted: Boolean, onClick: () -> Unit) {
-    val color = if (granted) Color(0xFF0F9F6E) else Color(0xFFE88C25)
+    val color by animateColorAsState(if (granted) StatusGreen else StatusAmber, tween(260), label = "setupChipColor")
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
@@ -1527,6 +1562,7 @@ private fun SetupChip(label: String, granted: Boolean, onClick: () -> Unit) {
 @Composable
 private fun SettingsOverviewSection(
     settings: SmartIslandSettings,
+    repository: com.agupta07505.smartisland.data.SmartIslandSettingsRepository,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onVoiceSearch: () -> Unit,
@@ -1621,6 +1657,9 @@ private fun SettingsOverviewSection(
                     onMaterialYouChange = onMaterialYouChange,
                     onAccentChange = onAccentChange
                 )
+
+                // The island's own glass (HyperOS style): Suave / Hielo and the frost regulator.
+                LiquidGlassModeCard(settings = settings, repository = repository)
 
                 FeatureStudioNavigationCard(
                     title = stringResource(R.string.card_color_studio_title),
@@ -2169,59 +2208,136 @@ private fun StudioPageControls(
     }
 }
 
+/**
+ * The bottom bar of the Liquid Glass guide: 66 dp tall, radius 33 dp, 16 dp side and 18 dp bottom margins, 5 dp of
+ * inner space, and a lens one quarter of the inner width that slides with a small bounce. While it is pressed the
+ * lens grows (1.12 x 1.18) and turns clearer; the tint follows Suave / Hielo and the frost regulator.
+ */
 @Composable
 private fun StudioBottomNavigationBar(
     selectedTab: StudioTab,
-    onTabSelected: (StudioTab) -> Unit
+    onTabSelected: (StudioTab) -> Unit,
+    tint: Color,
+    tintAlpha: Float,
+    glass: Boolean
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp
+    val tabs = StudioTab.entries
+    val navigationShape = RoundedCornerShape(33.dp)
+    var pressed by remember { mutableStateOf(false) }
+    BoxWithConstraints(
+        modifier = Modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 18.dp)
+            .fillMaxWidth()
+            .height(66.dp)
+            .clip(navigationShape)
+            .background(tint.copy(alpha = tintAlpha))
+            .glassEdge(navigationShape, glass = glass, dark = LocalGlassDark.current)
+            .padding(5.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    do {
+                        val event = awaitPointerEvent()
+                    } while (event.changes.any { it.pressed })
+                    pressed = false
+                }
+            }
     ) {
-        NavigationBarItem(
-            selected = selectedTab == StudioTab.Studio,
-            onClick = { onTabSelected(StudioTab.Studio) },
-            icon = { Icon(Icons.Rounded.FlashOn, contentDescription = stringResource(R.string.tab_studio)) },
-            label = { Text(stringResource(R.string.tab_studio), fontWeight = FontWeight.SemiBold) },
-            colors = NavigationBarItemDefaults.colors(
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary
-            )
+        val itemWidth = maxWidth / tabs.size
+        val indicatorOffset by animateDpAsState(
+            targetValue = itemWidth * selectedTab.ordinal,
+            animationSpec = androidx.compose.animation.core.tween(
+                durationMillis = 500,
+                easing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 1.35f, 0.45f, 1f)
+            ),
+            label = "liquidGlassTabIndicator"
         )
-        NavigationBarItem(
-            selected = selectedTab == StudioTab.Position,
-            onClick = { onTabSelected(StudioTab.Position) },
-            icon = { Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.tab_position)) },
-            label = { Text(stringResource(R.string.tab_position), fontWeight = FontWeight.SemiBold) },
-            colors = NavigationBarItemDefaults.colors(
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary
+        val lensScaleX by animateFloatAsState(if (pressed) 1.12f else 1f, label = "liquidGlassLensScaleX")
+        val lensScaleY by animateFloatAsState(if (pressed) 1.18f else 1f, label = "liquidGlassLensScaleY")
+        val density = LocalDensity.current
+        val itemWidthPx = with(density) { itemWidth.toPx() }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(itemWidthPx) {
+                    var draggedX = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            pressed = true
+                            draggedX = start.x
+                            if (itemWidthPx > 0f) onTabSelected(tabs[(draggedX / itemWidthPx).toInt().coerceIn(tabs.indices)])
+                        },
+                        onDragCancel = { pressed = false },
+                        onDragEnd = { pressed = false },
+                        onHorizontalDrag = { _, dragAmount ->
+                            if (itemWidthPx > 0f) {
+                                draggedX = (draggedX + dragAmount).coerceIn(0f, itemWidthPx * tabs.size)
+                                onTabSelected(tabs[(draggedX / itemWidthPx).toInt().coerceIn(tabs.indices)])
+                            }
+                        }
+                    )
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorOffset)
+                    .width(itemWidth)
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = lensScaleX
+                        scaleY = lensScaleY
+                    }
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Color.White.copy(alpha = if (pressed) 0.10f else 0.19f))
             )
-        )
-        NavigationBarItem(
-            selected = selectedTab == StudioTab.Demo,
-            onClick = { onTabSelected(StudioTab.Demo) },
-            icon = { Icon(Icons.Rounded.Science, contentDescription = stringResource(R.string.tab_demo)) },
-            label = { Text(stringResource(R.string.tab_demo), fontWeight = FontWeight.SemiBold) },
-            colors = NavigationBarItemDefaults.colors(
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary
-            )
-        )
-        NavigationBarItem(
-            selected = selectedTab == StudioTab.Settings,
-            onClick = { onTabSelected(StudioTab.Settings) },
-            icon = { Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.tab_settings)) },
-            label = { Text(stringResource(R.string.tab_settings), fontWeight = FontWeight.SemiBold) },
-            colors = NavigationBarItemDefaults.colors(
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary
-            )
-        )
+            Row(Modifier.fillMaxSize()) {
+            tabs.forEach { tab ->
+                val labelId = when (tab) {
+                    StudioTab.Studio -> R.string.tab_studio
+                    StudioTab.Position -> R.string.tab_position
+                    StudioTab.Demo -> R.string.tab_demo
+                    StudioTab.Settings -> R.string.tab_settings
+                }
+                val icon = when (tab) {
+                    StudioTab.Studio -> Icons.Rounded.FlashOn
+                    StudioTab.Position -> Icons.Rounded.Tune
+                    StudioTab.Demo -> Icons.Rounded.Science
+                    StudioTab.Settings -> Icons.Rounded.Settings
+                }
+                val selected = tab == selectedTab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onTabSelected(tab) })
+                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(21.dp),
+                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = stringResource(labelId),
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            }
+        }
     }
 }
 

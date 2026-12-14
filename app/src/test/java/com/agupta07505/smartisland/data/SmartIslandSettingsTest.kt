@@ -41,27 +41,21 @@ class SmartIslandSettingsTest {
         assertEquals(true, settings.enableAppShortcuts)
         assertEquals(true, settings.allowNetworkChecks)
         assertEquals(true, settings.showBluetoothBattery)
-        assertEquals(true, settings.enableBatteryMode)
         assertEquals(false, settings.enableNotificationCooldown)
         assertEquals(3, settings.notificationCooldownDurationMinutes)
         assertEquals(3, settings.notificationCooldownThreshold)
         assertEquals(emptySet<String>(), settings.notificationCooldownExcludedPackages)
         assertEquals(true, settings.enableNotificationHistory)
         assertEquals(-1, settings.notificationHistoryRetentionHours)
-        assertEquals(true, settings.developerModeEnabled)
         assertEquals(false, settings.recordLogs)
         assertEquals(false, settings.enableNotchMode)
         assertEquals(true, settings.enableSwipeActions)
         assertEquals("DismissCurrent", settings.swipeUpAction)
         assertEquals("DismissAll", settings.swipeHoldUpAction)
-        assertEquals("None", settings.swipeDownAction)
-        assertEquals("Expand", settings.swipeDownCollapsedAction)
-        assertEquals("NextEvent", settings.swipeLeftAction)
-        assertEquals("PreviousEvent", settings.swipeRightAction)
-        assertEquals("NextPrevious", settings.swipeHorizontalCollapsedAction)
+        assertEquals("PreviousEvent", settings.swipeLeftAction)
+        assertEquals("NextEvent", settings.swipeRightAction)
         assertEquals(true, settings.enablePillSwipeActions)
         assertEquals("DismissCurrent", settings.pillSwipeUpAction)
-        assertEquals("Expand", settings.pillSwipeDownAction)
         assertEquals("NextEvent", settings.pillSwipeLeftAction)
         assertEquals("PreviousEvent", settings.pillSwipeRightAction)
         assertEquals("TogglePill", settings.longPressAction)
@@ -135,20 +129,15 @@ class SmartIslandSettingsTest {
             enableNotificationHistory = true,
             notificationHistoryRetentionHours = 48,
             historyExcludedPackages = setOf("com.private.mail", "com.bank.app"),
-            developerModeEnabled = true,
             recordLogs = true,
             enableNotchMode = true,
             enableSwipeActions = false,
             swipeUpAction = "Collapse",
             swipeHoldUpAction = "None",
-            swipeDownAction = "NotificationShade",
-            swipeDownCollapsedAction = "DismissAll",
             swipeLeftAction = "PreviousEvent",
             swipeRightAction = "NextEvent",
-            swipeHorizontalCollapsedAction = "None",
             enablePillSwipeActions = false,
             pillSwipeUpAction = "None",
-            pillSwipeDownAction = "NotificationShade",
             pillSwipeLeftAction = "PreviousTrack",
             pillSwipeRightAction = "NextTrack",
             circlePosition = SmartIslandSettings.CIRCLE_POSITION_LEFT
@@ -202,14 +191,10 @@ class SmartIslandSettingsTest {
         assertEquals(false, settings.enableSwipeActions)
         assertEquals("None", settings.swipeUpAction)
         assertEquals("Collapse", settings.swipeHoldUpAction)
-        assertEquals("None", settings.swipeDownAction)
-        assertEquals("NotificationShade", settings.swipeDownCollapsedAction)
-        assertEquals("NextEvent", settings.swipeLeftAction)
-        assertEquals("PreviousEvent", settings.swipeRightAction)
-        assertEquals("None", settings.swipeHorizontalCollapsedAction)
+        assertEquals("PreviousEvent", settings.swipeLeftAction)
+        assertEquals("NextEvent", settings.swipeRightAction)
         assertEquals(false, settings.enablePillSwipeActions)
         assertEquals("None", settings.pillSwipeUpAction)
-        assertEquals("FloatingWindow", settings.pillSwipeDownAction)
         assertEquals("PlayPause", settings.pillSwipeLeftAction)
         assertEquals("NextTrack", settings.pillSwipeRightAction)
     }

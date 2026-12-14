@@ -223,7 +223,8 @@ internal fun ExpandedCardHost(
                     // The new card is composed one frame before its swap is set up: hide that frame instead of showing it at the old spot.
                     val fromKey = ui.pendingCardFromKey
                     val waitingForEnter = ui.pendingCardEnterSign != 0 && fromKey != null && fromKey != shownKeyNow
-                    alpha = if (waitingForEnter) 0f else layout.expandedAlpha
+                    alpha = if (waitingForEnter) 0f else layout.expandedAlpha * (0.25f + 0.75f * ui.syncFade.value)
+                    syncBlur(ui.syncFade.value)
                 }
                 .drawWithContent {
                     // Records the card only while a swipe can need its last frame (a drag, or a swipe waiting for its card).

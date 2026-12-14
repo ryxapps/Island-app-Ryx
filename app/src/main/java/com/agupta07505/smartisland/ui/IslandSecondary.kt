@@ -169,28 +169,31 @@ internal fun rememberIslandSecondary(
         notifications.indexOfFirst { it.key == tertiaryNotification.key }
     } else -1
     val isSplitMode = hasCompanion
-    val secondaryIsPill = !sameAppCompanion &&
+    val secondaryCanIdleMerge = !expanded && secondaryNotification != null && !isHiding
+    // Saving cards is drawn by the centred IslandSaveCircleOverlay; it never creates a side companion bubble.
+    val idleCloseMerge = false
+    var secondaryIdleMerged by remember { mutableStateOf(false) }
+    val secondaryIsPill = !forceMerge && !sameAppCompanion &&
         compactShapes.singleOrNull() == CompactNotificationShape.MiniPill
-    val showTertiaryPill = compactShapes.size == 2 && tertiaryNotification != null
+    val showTertiaryPill = false
 
     // The expanded window is always full width, so the pill sits at its collapsed spot measured from
     // the screen centre. The expanded card sits lower in landscape, so the pill never needs hiding.
     val cornerPillCenterRel = mainCenter - screenCenter
     // Like the portrait mini pill beside the open card: it shows the OTHER stored card and a tap swaps to it.
-    val cornerPillVisible = isLandscape && !settings.enableNotchMode && expanded && !isHiding &&
-        secondaryIsPill && secondaryNotification != null && secondaryIndex >= 0
+    val cornerPillVisible = false
     val cornerPillAlphaState = animateFloatAsState(
         targetValue = if (cornerPillVisible) 1f else 0f,
         animationSpec = tween(durationMillis = animSpeed.durationMs(300), easing = FastOutSlowInEasing),
         label = "landscapeCornerPillAlpha"
     )
     val secondaryAlphaState = animateFloatAsState(
-        targetValue = if (isSplitMode && !isHiding && !cornerPillVisible) 1f else 0f,
+        targetValue = if ((isSplitMode || idleCloseMerge) && !isHiding && !cornerPillVisible) 1f else 0f,
         animationSpec = tween(durationMillis = animSpeed.durationMs(260), easing = FastOutSlowInEasing),
         label = "secondaryAlpha"
     )
     val secondaryScaleState = animateFloatAsState(
-        targetValue = if (isSplitMode && !isHiding && !cornerPillVisible) 1f else 0.3f,
+        targetValue = if ((isSplitMode || idleCloseMerge) && !isHiding && !cornerPillVisible) 1f else 0.3f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = animSpeed.stiffness(320f)),
         label = "secondaryScale"
     )
@@ -216,20 +219,22 @@ internal fun rememberIslandSecondary(
     )
 
     val expandedCompactX = collapsedMainLeft
-    val collapsedSecondaryOffset = if (isFullWidth) {
-        circleCenter - screenCenter
+    val expandedWindowIsFullWidth = isFullWidth || expanded
+    val collapsedSecondaryOffset = if (expandedWindowIsFullWidth) {
+        circleCenter - groupCenter
     } else {
         circleCenter - groupCenter
     }
     val secondaryExpandedOffset = calculateSecondaryExpandedOffset(
         secondaryIsPill = secondaryIsPill,
         isCircleLeft = isCircleLeft,
-        isFullWidth = isFullWidth,
+        isFullWidth = expandedWindowIsFullWidth,
         expandedCompactX = expandedCompactX.value,
         screenCenter = screenCenter.value,
         miniPillWidth = miniPillWidth.value,
         circleSize = circleSize.value,
-        compactGap = compactGap.value
+        compactGap = compactGap.value,
+        mainWidth = layout.mainWidth.value
     ).dp
     // Same two speeds as the main island: a spring for expand / collapse, the slow glide for the
     // collapsed group re-arranging itself (so the circle keeps pace with the pill).
@@ -254,11 +259,8 @@ internal fun rememberIslandSecondary(
 
     // Idle merge (collapsed island only): when the secondary round cutout has not been interacted with for
     // SECONDARY_IDLE_MS, it merges into the primary cutout.
-    val secondaryCanIdleMerge = !expanded && secondaryNotification != null && !isHiding
-    var secondaryIdleMerged by remember { mutableStateOf(false) }
     // Idle circle pressed: the secondary cutout merges into the collapsed pill now, together with the expanded island's close
     // (step 1 of the idle-circle close), and only then the pill leaves (step 2).
-    val idleCloseMerge = forceMerge && secondaryCanIdleMerge
     LaunchedEffect(secondaryCanIdleMerge, userInteractionTimestamp, settings.secondaryMergeMs, idleCloseMerge) {
         secondaryIdleMerged = false
         if (idleCloseMerge) {

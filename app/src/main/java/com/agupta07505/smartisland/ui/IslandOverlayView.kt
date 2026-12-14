@@ -50,6 +50,10 @@ import kotlinx.coroutines.flow.first
 @Composable
 fun IslandOverlayView(
     settings: SmartIslandSettings,
+    /** The guide's island navigation (IslandNavSettings.guideGestures). */
+    guideGestures: Boolean = true,
+    /** Which column of the guide's gesture table to follow (IslandNavSettings.guideMode). */
+    guideMode: String = com.agupta07505.smartisland.model.GuideMode.HyperOs.id,
     expanded: Boolean,
     notifications: List<IslandNotification>,
     selectedIndex: Int,
@@ -141,6 +145,8 @@ fun IslandOverlayView(
         onCardBack = onCardBack,
         expanded = expanded,
         settings = settings,
+        guideGestures = guideGestures,
+        guideMode = guideMode,
         notifications = notifications,
         safeIndex = safeIndex
     )
@@ -261,6 +267,8 @@ fun IslandOverlayView(
         expandedHeight = expandedHeight,
         isAutoHidden = ui.isAutoHidden,
         idleClosing = idleClosing,
+        idleLeaving = idleLeaving,
+        isSavedCircle = hasIdleStoredCards && !expanded && notifications.isEmpty(),
         launcherOpen = appsLauncherOpen && expanded,
         context = context,
         configuration = configuration,
@@ -469,6 +477,7 @@ fun IslandOverlayView(
                     layout = layout,
                     fade = collapsedContentFade,
                     activeMode = activeMode,
+                    activeNotifications = notifications,
                     settings = settings,
                     ui = ui,
                     animSpeed = settings.animationSpeed(isLandscape),
@@ -625,6 +634,11 @@ fun IslandOverlayView(
                 }
             }
         )
+
+        // The island on top of the open card, synced with it (ui/IslandCapsuleSync.kt).
+        if (expanded && !isLandscape && !pickerSideBySide && !appsLauncherOpen) {
+            SyncCapsule(settings, layout, cb, ui, onPageSelected, Modifier.align(Alignment.TopCenter))
+        }
 
         // Face ID scan (ui/FaceIdLayer.kt): drawn last, above the pill and every cutout. OverlayIsland keeps
         // everything else off while it plays.

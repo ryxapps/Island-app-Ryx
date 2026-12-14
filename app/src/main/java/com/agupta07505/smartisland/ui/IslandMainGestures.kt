@@ -119,7 +119,13 @@ internal fun Modifier.islandMainGestures(
                 ui.pillReleaseJob?.cancel()
                 // Read once per touch so the distances do not change under the finger.
                 val sensitivity = GestureSensitivity.fromId(cb.currentSettings.gestureSensitivity)
-                val tapSlop = sensitivity.scaled(10f) * displayMetrics.density
+                // The guide counts a movement under 12 px as a tap; the older behaviour used 10 px.
+                val guideGestures = cb.currentGuideGestures
+                // Which column of the guide's table this touch follows (HyperOS or iOS 27); read once per touch.
+                val guideMode = com.agupta07505.smartisland.model.GuideMode.fromId(cb.currentGuideMode)
+                val tapSlop = sensitivity.scaled(
+                    if (guideGestures) com.agupta07505.smartisland.model.GuideNavigation.TAP_SLOP_DP else 10f
+                ) * displayMetrics.density
                 // This touch is a tap only while the finger stays within the slop (peak distance, on both axes).
                 val tapGuard = TapGuard(tapSlop)
                 // Collapsed pill swipes fire when the finger lifts, and only if still past the threshold (a swipe
@@ -217,6 +223,8 @@ internal fun Modifier.islandMainGestures(
                     // other hold still buzzes.
                     var holdBuzzed = false
                     var openedApps = false
+                    // A guide hold that has no action of its own stays quiet (no buzz for something that does not happen).
+                    var quietGuideHold = false
                     fun holdBuzz() {
                         if (holdBuzzed) return
                         holdBuzzed = true
@@ -224,7 +232,18 @@ internal fun Modifier.islandMainGestures(
                     }
                     // Long press on the collapsed pill (also on the idle pill, which is what
                     // a hidden pill shows). Fires at once, while the finger is still down.
-                    if (!wasExpandedAtStart && !isDragging && !pillGestureTriggered) {
+                    if (!wasExpandedAtStart && !isDragging && !pillGestureTriggered && guideGestures) {
+                        // The guide's table: HyperOS gives a hold no action of its own; iOS 27 opens the card.
+                        pillGestureTriggered = true
+                        if (com.agupta07505.smartisland.model.GuideNavigation.capsuleHold(guideMode) ==
+                            com.agupta07505.smartisland.model.GuideGestureAction.ToggleCard
+                        ) {
+                            holdBuzz()
+                            cb.currentOnToggle()
+                        } else {
+                            quietGuideHold = true
+                        }
+                    } else if (!wasExpandedAtStart && !isDragging && !pillGestureTriggered) {
                         // Portrait: the Open Apps shortcut (see longPressOpensApps); otherwise the normal long-press action.
                         val inCentreBand = pillCenterTapHit(
                             xPx = down.position.x, yPx = down.position.y, shellWidthPx = size.width.toFloat(),
@@ -255,7 +274,7 @@ internal fun Modifier.islandMainGestures(
                         }
                     }
                     // Any other hold (expanded island, a drag, a swipe already fired) keeps its buzz.
-                    if (!openedApps) holdBuzz()
+                    if (!openedApps && !quietGuideHold) holdBuzz()
                 }
 
                 val pointerId = down.id
@@ -294,7 +313,7 @@ internal fun Modifier.islandMainGestures(
                             val swipeLocked = ui.swipeLock.isLocked(android.os.SystemClock.uptimeMillis())
                             val swipeUpThreshold = -sensitivity.scaled(SWIPE_THRESHOLD_DP) * displayMetrics.density
                             val swipeDownThreshold = sensitivity.scaled(SWIPE_THRESHOLD_DP) * displayMetrics.density
-                            val isHorizontalSwipe = isDragging && !swipeLocked && cb.currentSettings.enableSwipeActions &&
+                            val isHorizontalSwipe = isDragging && !swipeLocked && (cb.currentSettings.enableSwipeActions || guideGestures) &&
                                 abs(dragAccumulatorX) > sensitivity.scaled(EXPANDED_SIDE_SWIPE_THRESHOLD_DP) * displayMetrics.density &&
                                 sensitivity.isHorizontal(dragAccumulatorX, dragAccumulatorY)
                             val stepVertical = stepsActive && isDragging && !swipeLocked && sensitivity.isVertical(dragAccumulatorX, dragAccumulatorY)
@@ -342,6 +361,36 @@ internal fun Modifier.islandMainGestures(
                                 if (cb.currentOnCardDeeper()) IslandHaptics.play(context, hapticStrength, HapticKind.Swipe)
                             } else if (stepVertical && dragAccumulatorY < swipeUpThreshold) {
                                 if (cb.currentOnCardBack()) IslandHaptics.play(context, hapticStrength, HapticKind.Swipe)
+                            } else if (guideGestures && isHorizontalSwipe && !stepsActive) {
+                                // The guide's island: a sideways swipe on the capsule or the card changes activity.
+                                val nextActivity = if (dragAccumulatorX < 0f) SwipeAction.NextNotification else SwipeAction.PreviousNotification
+                                commitExpandedSwipe(
+                                    nextActivity, dragAccumulatorX, currentNotification, runner, ui, scope,
+                                    cb.currentNotifications, cb.currentSelectedIndex
+                                )
+                            } else if (guideGestures && !stepsActive && isDragging && !swipeLocked &&
+                                sensitivity.isVertical(dragAccumulatorX, dragAccumulatorY) && dragAccumulatorY < swipeUpThreshold
+                            ) {
+                                // The guide's island: a swipe up contracts the card and the capsule stays.
+                                runner.run(SwipeAction.Collapse, currentNotification)
+                            } else if (guideGestures && !stepsActive && isDragging && !swipeLocked &&
+                                sensitivity.isVertical(dragAccumulatorX, dragAccumulatorY) && dragAccumulatorY > swipeDownThreshold
+                            ) {
+                                // The guide's table: a swipe down opens the floating window in HyperOS; iOS 27 would open
+                                // Siri search, so the reference only gives notice (a deeper step still goes first).
+                                if (cb.currentOnCardDeeper()) {
+                                    IslandHaptics.play(context, HapticStrength.fromId(cb.currentSettings.hapticStrength), HapticKind.Swipe)
+                                } else if (com.agupta07505.smartisland.model.GuideNavigation.cardSwipeDown(guideMode) ==
+                                    com.agupta07505.smartisland.model.GuideGestureAction.Notice
+                                ) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        com.agupta07505.smartisland.R.string.guide_ios_swipe_down_hint,
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    runner.run(SwipeAction.FloatingWindow, currentNotification)
+                                }
                             } else if (stepsActive && isHorizontalSwipe) {
                                 // Sideways swipes do nothing in these steps, and are not mistaken for a tap either.
                             } else if (isHorizontalSwipe) {
@@ -378,7 +427,21 @@ internal fun Modifier.islandMainGestures(
                                 // A tap: the finger never left the tap area, and it did not just stop a scrolling
                                 // reader.
                                 if (!isHoldRegistered) {
-                                    if (currentNotification != null) {
+                                    if (guideGestures) {
+                                        // The guide's table: HyperOS contracts the card on a tap; iOS 27 opens the floating window.
+                                        if (com.agupta07505.smartisland.model.GuideNavigation.cardTap(guideMode) ==
+                                            com.agupta07505.smartisland.model.GuideGestureAction.FloatingWindow
+                                        ) {
+                                            runner.run(SwipeAction.FloatingWindow, currentNotification)
+                                        } else {
+                                            cb.currentOnToggle()
+                                        }
+                                    } else if (cb.currentSettings.stickyIsland &&
+                                        currentNotification?.mode == com.agupta07505.smartisland.model.IslandMode.Notification
+                                    ) {
+                                        // Keep-expanded island: the tap folds the card into the circle (read it later).
+                                        cb.currentOnToggle()
+                                    } else if (currentNotification != null) {
                                         cb.currentOnOpenNotification(currentNotification)
                                     } else {
                                         SmartIslandRepositories.notificationRepository(context).resetTimer()
@@ -389,8 +452,26 @@ internal fun Modifier.islandMainGestures(
                             if (!pillGestureTriggered) {
                                 val isPillSwipeEnabled = cb.currentSettings.enablePillSwipeActions || idleWidgetSwipe()
                                 val fireDirection = if (isPillSwipeEnabled) pillArming.direction else null
+                                // The guide's table: a sideways swipe on the capsule changes activity, whatever the pill
+                                // swipe actions are set to (a swipe left goes to the next activity, a right to the previous).
+                                val guideSideSwipe = guideGestures && cb.currentNotifications.isNotEmpty() && isDragging &&
+                                    abs(dragAccumulatorX) >= pillThresholdPx &&
+                                    sensitivity.isHorizontal(dragAccumulatorX, dragAccumulatorY)
 
-                                if (fireDirection != null) {
+                                if (guideSideSwipe) {
+                                    pillGestureTriggered = true
+                                    val guideAction = when (
+                                        com.agupta07505.smartisland.model.GuideNavigation.sideSwipe(dragAccumulatorX < 0f)
+                                    ) {
+                                        com.agupta07505.smartisland.model.GuideGestureAction.PreviousActivity -> SwipeAction.PreviousNotification
+                                        else -> SwipeAction.NextNotification
+                                    }
+                                    commitPillSwipe(
+                                        if (dragAccumulatorX < 0f) PillSwipeDirection.Left else PillSwipeDirection.Right,
+                                        dragAccumulatorX, cb, runner, ui, scope, maxSlidePx,
+                                        guideAction = guideAction
+                                    )
+                                } else if (fireDirection != null) {
                                     pillGestureTriggered = true
                                     commitPillSwipe(fireDirection, dragAccumulatorX, cb, runner, ui, scope, maxSlidePx)
                                 } else if ((isPillSwipeEnabled && crossedOnce) || tapGuard.exceeded) {
@@ -434,6 +515,17 @@ internal fun Modifier.islandMainGestures(
                                             cb.currentOnIdleDotTap()
                                         } else if (isLandscape && !settings.enableNotchMode && cb.currentNotifications.isEmpty()) {
                                             cb.currentOnIdleDotTap()
+                                        } else if (cb.currentNotifications.isNotEmpty() && guideGestures &&
+                                            com.agupta07505.smartisland.model.GuideNavigation
+                                                .capsuleTap(guideMode, hasActivity = true) ==
+                                                com.agupta07505.smartisland.model.GuideGestureAction.NextActivity
+                                        ) {
+                                            // The guide's table: in iOS 27 a tap on the capsule changes activity instead of
+                                            // opening the card.
+                                            runner.run(
+                                                SwipeAction.NextNotification,
+                                                cb.currentNotifications.getOrNull(cb.currentSelectedIndex)
+                                            )
                                         } else if (cb.currentNotifications.isNotEmpty()) {
                                             // (An empty island does not open the shortcuts on a tap: that is a long press.)
                                             cb.currentOnToggle()
@@ -759,12 +851,14 @@ private fun commitPillSwipe(
     runner: IslandActionRunner,
     ui: IslandInteractionState,
     scope: CoroutineScope,
-    maxSlidePx: Float
+    maxSlidePx: Float,
+    /** The guide's own action for this swipe: it runs even when the pill swipe actions are off. */
+    guideAction: SwipeAction? = null
 ) {
     val settings = cb.currentSettings
     // Every swipe that fires restarts the secondary cutout's auto-merge timer (and the auto-hide timer) from now.
     ui.touch()
-    val action = when (direction) {
+    val action = guideAction ?: when (direction) {
         PillSwipeDirection.Left -> SwipeAction.fromId(settings.pillSwipeLeftAction, SwipeAction.PreviousNotification)
         PillSwipeDirection.Right -> SwipeAction.fromId(settings.pillSwipeRightAction, SwipeAction.NextNotification)
         PillSwipeDirection.Up -> SwipeAction.fromId(settings.pillSwipeUpAction, SwipeAction.DismissCurrent)
@@ -788,8 +882,8 @@ private fun commitPillSwipe(
         return
     }
     // Up and down (and a sideways swipe on a pill that has cards) keep the pill swipe actions, which are off when
-    // only the widgets asked for the swipe.
-    if (!settings.enablePillSwipeActions) return
+    // only the widgets asked for the swipe. The guide's own swipe is not one of those settings.
+    if (guideAction == null && !settings.enablePillSwipeActions) return
     if (sideways && swipeChangesCard(action)) {
         ui.lastCardSwipeMs = System.currentTimeMillis()
         // Swiped left: the old card left to the left, the new one comes from the right (and the other way round).

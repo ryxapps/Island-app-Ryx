@@ -84,6 +84,8 @@ import androidx.compose.ui.unit.sp
 import com.agupta07505.smartisland.model.IslandMode
 import com.agupta07505.smartisland.model.IslandNotification
 import com.agupta07505.smartisland.data.SmartIslandSettings
+import com.agupta07505.smartisland.ui.hyperOsGlass
+import com.agupta07505.smartisland.ui.islandGlassEnabled
 import com.agupta07505.smartisland.data.LaunchableApp
 import com.agupta07505.smartisland.util.GestureSensitivity
 import androidx.core.graphics.drawable.toBitmap
@@ -1911,13 +1913,30 @@ private fun NotificationBackdrop(
     modifier: Modifier = Modifier
 ) {
     val artwork = notification.largeIcon ?: notification.icon
+    // HyperOS with Liquid Glass: the pane's tint, gloss and rim carry the look; the blurred picture only hints at the
+    // source app and takes the guide's blur for the chosen style and frost.
+    val glass = settings.islandGlassEnabled
+    val glassStyle = com.agupta07505.smartisland.ui.glass.islandGlassStyle(settings.hyperOsGlassStyle)
     // The blur is baked into a small picture once (drawn back up with bilinear filtering) instead of a live render effect
     // on the picture, which re-ran its blur on every frame of the card's grow animation.
-    val blurRadiusDp = if (settings.expandedBlurEnabled) settings.expandedBlurRadius else null
-    val imageBitmap = remember(artwork, blurRadiusDp) {
+    // The guide's levels: Basic keeps only the pane's tint, border and gloss; Medium blurs the card's own picture;
+    // High refracts that picture with AGSL (Android 13 and newer). The overlay provides the saved level.
+    val glassLevel = com.agupta07505.smartisland.ui.glass.LocalIslandGlassLevel.current
+    val glassBlur = glass && glassLevel != com.agupta07505.smartisland.model.GlassLevel.Basic
+    val glassRefraction = glass && glassLevel == com.agupta07505.smartisland.model.GlassLevel.High &&
+        android.os.Build.VERSION.SDK_INT >= 33
+    val blurRadiusDp = if (glassBlur) {
+        com.agupta07505.smartisland.ui.glass.islandGlassBlurDp(glassStyle, settings.hyperOsGlassAmount)
+    } else if (settings.expandedBlurEnabled) settings.expandedBlurRadius else null
+    val imageBitmap = remember(artwork, blurRadiusDp, glassRefraction, settings.hyperOsGlassAmount) {
         if (artwork != null && !artwork.isRecycled) {
             runCatching {
-                (com.agupta07505.smartisland.util.MediaArt.blurredBackdrop(artwork, blurRadiusDp) ?: artwork).asImageBitmap()
+                val blurred = com.agupta07505.smartisland.util.MediaArt.blurredBackdrop(artwork, blurRadiusDp) ?: artwork
+                val shown = if (glassRefraction) {
+                    com.agupta07505.smartisland.util.MediaArt
+                        .refractedBackdrop(blurred, settings.hyperOsGlassAmount) ?: blurred
+                } else blurred
+                shown.asImageBitmap()
             }.getOrNull()
         } else null
     }
@@ -1926,6 +1945,37 @@ private fun NotificationBackdrop(
     val palette = LocalIslandPalette.current
     // A picture keeps its own look (black dim, white text) on either theme; only the picture-less glow follows the palette.
     val scrimColor = palette.scrim
+    // HyperOS with Liquid Glass: the card is a pane of glass, so its backdrop must not paint the shell opaque again.
+    // It stays almost clear: the blurred picture at a whisper, one neutral veil, and no app-coloured glow (the glass
+    // colour comes from the chosen Suave / Hielo style, never from the app that posted the card).
+    if (glass) {
+        Box(modifier = modifier) {
+            if (imageBitmap != null) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = 0.16f }
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.06f),
+                                Color.Black.copy(alpha = 0.20f)
+                            )
+                        )
+                    )
+            )
+        }
+        return
+    }
+    val dim = 1f
 
     Box(modifier = modifier) {
         if (imageBitmap != null) {
@@ -1935,7 +1985,7 @@ private fun NotificationBackdrop(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()
-                    .graphicsLayer { alpha = 0.38f }
+                    .graphicsLayer { alpha = 0.38f * dim }
             )
             Box(
                 modifier = Modifier
@@ -1943,8 +1993,8 @@ private fun NotificationBackdrop(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.Black.copy(alpha = 0.35f * cardScrimScale(settings)),
-                                Color.Black.copy(alpha = 0.85f * cardScrimScale(settings))
+                                Color.Black.copy(alpha = 0.35f * cardScrimScale(settings) * dim),
+                                Color.Black.copy(alpha = 0.85f * cardScrimScale(settings) * dim)
                             )
                         )
                     )
@@ -1986,7 +2036,7 @@ private fun NotificationBackdrop(
                         Brush.verticalGradient(
                             listOf(
                                 Color.Transparent,
-                                scrimColor.copy(alpha = if (palette.isLight) 0.45f else 0.65f)
+                                scrimColor.copy(alpha = (if (palette.isLight) 0.45f else 0.65f) * dim)
                             )
                         )
                     )

@@ -58,6 +58,7 @@ import com.agupta07505.smartisland.BuildConfig
 import com.agupta07505.smartisland.R
 import com.agupta07505.smartisland.data.SmartIslandSettings
 import com.agupta07505.smartisland.data.SmartIslandSettingsRepository
+import kotlinx.coroutines.flow.first
 import com.agupta07505.smartisland.data.NotificationHistoryEntry
 import com.agupta07505.smartisland.di.SmartIslandRepositories
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +101,9 @@ fun BackupRestoreSection(
             try {
                 val historyEntries = historyRepository.getBackupEntries()
                 val backup = JSONObject(settings.toJson(appVersion = BuildConfig.VERSION_NAME))
+                // The navigation and reminder settings have their own store (IslandNavSettings): save them with the
+                // rest so a restore brings them back too.
+                backup.put("navSettings", repository.navSettings.first().toJson())
                 backup.put("notificationHistory", JSONArray().apply {
                     // Image BLOBs are preserved by the dedicated SQLite history backup. Keep
                     // the all-settings JSON export bounded even for a very large history.
@@ -513,10 +517,15 @@ fun BackupRestoreSection(
                 Button(
                     onClick = {
                         val toRestore = pendingRestoreSettings
+                        val navToRestore = pendingRestoreJson?.let { json ->
+                            runCatching { JSONObject(json).optJSONObject("navSettings") }.getOrNull()
+                        }?.let { com.agupta07505.smartisland.data.IslandNavSettings.fromJson(it) }
                         val historyToRestore = pendingRestoreJson?.let { runCatching { parseNotificationHistoryBackup(it) }.getOrNull() }
                         if (toRestore != null) {
                             scope.launch {
                                 repository.restoreSettings(toRestore)
+                                // An older backup has no navSettings block: those settings are left as they are.
+                                navToRestore?.let { repository.restoreNavSettings(it) }
                                 val historyRestored = historyToRestore?.let { historyRepository.replaceAll(it) } ?: true
                                 Toast.makeText(
                                     context,
@@ -530,7 +539,8 @@ fun BackupRestoreSection(
                         pendingRestoreJson = null
                     }
                 ) {
-                    Text(stringResource(R.string.btn_restore_backup))
+                    // The dialog confirms the restore; the picker button has its own (longer) label.
+                    Text(stringResource(R.string.btn_restore_confirm))
                 }
             },
             dismissButton = {

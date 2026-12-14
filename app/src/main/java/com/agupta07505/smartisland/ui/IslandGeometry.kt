@@ -127,10 +127,16 @@ internal fun calculateSecondaryExpandedOffset(
     screenCenter: Float,
     miniPillWidth: Float,
     circleSize: Float,
-    compactGap: Float
+    compactGap: Float,
+    /**
+     * The collapsed main pill's width the offset was computed from. In HyperOS it can be wider than the secondary
+     * mini pill, and using the mini pill's width put that pill half the difference to the left of the cutout.
+     */
+    mainWidth: Float = miniPillWidth
 ): Float {
     return if (secondaryIsPill) {
-        val secCenter = expandedCompactX + miniPillWidth / 2f
+        // The mini pill takes the main pill's place while the card is open: it must sit on that pill's centre.
+        val secCenter = expandedCompactX + mainWidth / 2f
         if (isFullWidth) secCenter - screenCenter else 0f
     } else if (isCircleLeft) {
         val secCenter = expandedCompactX - compactGap - circleSize / 2f

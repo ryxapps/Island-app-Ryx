@@ -358,6 +358,8 @@
     <string name="toggle_auto_hide_idle_desc">Hide the pill completely when there are no active alerts, music, or dynamic events</string>
     <string name="toggle_auto_hide_pill_title">Auto-Hide Pill After Inactivity</string>
     <string name="toggle_auto_hide_pill_desc">Automatically hide pill and circle after a set time, even when notifications are active. Tap the area to reveal again.</string>
+    <string name="toggle_sticky_island_title">Keep Island Expanded</string>
+    <string name="toggle_sticky_island_desc">A new notification keeps the island open, like an Android notification that waits for you. Tap the island to fold it into the circle and tap the circle to read it later.</string>
     <string name="auto_hide_timeout_label">Hide Inactivity Timeout</string>
     <string name="toggle_show_in_landscape_title">Show in Landscape Mode</string>
     <string name="toggle_show_in_landscape_desc">Keep Ryx Isla visible when rotating device to landscape orientation</string>

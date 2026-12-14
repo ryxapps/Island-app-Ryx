@@ -1248,6 +1248,7 @@ class SmartIslandOverlayService : AccessibilityService() {
     @SuppressLint("ClickableViewAccessibility")
     private fun ensureCollapsedWindow() {
         if (destroyed ||
+            !isSystemConnected ||
             islandView != null ||
             !::windowManager.isInitialized ||
             !::viewModel.isInitialized
@@ -1482,10 +1483,13 @@ class SmartIslandOverlayService : AccessibilityService() {
     private fun cutoutTouchRect(settingsVal: SmartIslandSettings, isLandscapeNow: Boolean, windowHeightPx: Int): android.graphics.Rect? {
         if (!isTouchableRegionSupported.value) return null
         val area = com.agupta07505.smartisland.util.CameraCutoutDetector.areaFor(settingsVal, detectedCutout(), isLandscapeNow) ?: return null
+        val followsHardwareCutout = !settingsVal.cameraCutoutManual && !settingsVal.enableNotchMode
+        val bandCentreX = if (followsHardwareCutout) area.centreXDp else settingsVal.xOffset
+        val bandTop = if (followsHardwareCutout) area.topDp else settingsVal.yOffset
         val overlaps = com.agupta07505.smartisland.model.centreBandOverlapsCutout(
-            bandCentreXDp = settingsVal.xOffset,
+            bandCentreXDp = bandCentreX,
             bandWidthDp = settingsVal.width * com.agupta07505.smartisland.model.PILL_CENTER_ZONE_SHARE,
-            bandTopDp = settingsVal.yOffset,
+            bandTopDp = bandTop,
             bandHeightDp = settingsVal.height,
             cutoutCentreXDp = area.centreXDp,
             cutoutWidthDp = area.widthDp,
@@ -1498,8 +1502,8 @@ class SmartIslandOverlayService : AccessibilityService() {
         val screenWidth = resources.displayMetrics.widthPixels
         val left = (screenWidth / 2f + (target.centreXDp - target.widthDp / 2f) * density).toInt().coerceAtLeast(0)
         val right = (screenWidth / 2f + (target.centreXDp + target.widthDp / 2f) * density).toInt().coerceAtMost(screenWidth)
-        val top = ((target.topDp - settingsVal.yOffset) * density).toInt().coerceAtLeast(0)
-        val bottom = (((target.topDp + target.heightDp) - settingsVal.yOffset) * density).toInt().coerceAtMost(windowHeightPx)
+        val top = ((target.topDp - bandTop) * density).toInt().coerceAtLeast(0)
+        val bottom = (((target.topDp + target.heightDp) - bandTop) * density).toInt().coerceAtMost(windowHeightPx)
         return if (right > left && bottom > top) android.graphics.Rect(left, top, right, bottom) else null
     }
 
@@ -1516,33 +1520,28 @@ class SmartIslandOverlayService : AccessibilityService() {
     ): CollapsedGroupTouch {
         val density = resources.displayMetrics.density
         val screenWidth = resources.displayMetrics.widthPixels
-        val isSplitMode = com.agupta07505.smartisland.model.hasSecondaryCutout(
-            com.agupta07505.smartisland.model.cutoutCardCount(
-                viewModel.visibleNotifications.value, expanded = false
-            ),
-            settingsVal.enableNotchMode
-        )
-        val isCircleLeft = (settingsVal.circlePosition == SmartIslandSettings.CIRCLE_POSITION_LEFT)
-        val mainWidthPx = settingsVal.width * density
-        val circleSizePx = com.agupta07505.smartisland.data.collapsedCompanionSizeDp(settingsVal) * density
-        val compactGapPx = 8f * density
-        val edgePaddingPx = 8f * density
+        val cutout = detectedCutout()
+        val followsHardwareCutout = cutout.hasHardwareCutout && !isLandscapeNow
+        val effectiveXOffset = when {
+            isLandscapeNow -> 0f
+            followsHardwareCutout -> cutout.xOffsetDp
+            else -> settingsVal.xOffset
+        }
+        val effectiveYOffset = if (followsHardwareCutout) cutout.yOffsetDp else settingsVal.yOffset
+        val mainWidthPx = com.agupta07505.smartisland.ui.ISLAND_CAPSULE_WIDTH_DP
+            .coerceAtMost(screenWidth / density) * density
+        val edgePaddingPx = if (isLandscapeNow && !settingsVal.enableNotchMode) 0f else 8f * density
         val touchPaddingXPx = 16f * density
         val topShiftPx = com.agupta07505.smartisland.ui.collapsedTopShiftDp(
-            isLandscapeNow, settingsVal.enableNotchMode, settingsVal.yOffset
+            isLandscapeNow, settingsVal.enableNotchMode || followsHardwareCutout, effectiveYOffset
         ) * density
-        val pillHeightPx = (settingsVal.height + 16f) * density + topShiftPx
-        val groupWidthPx = mainWidthPx + if (isSplitMode) compactGapPx + circleSizePx else 0f
-        val desiredMainLeftPx = screenWidth / 2f + settingsVal.xOffset * density - mainWidthPx / 2f
-        val (minMainLeftPx, maxMainLeftPx) = when {
-            !isSplitMode -> edgePaddingPx to (screenWidth - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx)
-            isCircleLeft -> (edgePaddingPx + circleSizePx + compactGapPx) to
-                (screenWidth - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx + circleSizePx + compactGapPx)
-            else -> edgePaddingPx to (screenWidth - edgePaddingPx - groupWidthPx).coerceAtLeast(edgePaddingPx)
-        }
+        val pillHeightPx = (com.agupta07505.smartisland.ui.ISLAND_CAPSULE_HEIGHT_DP + 16f) * density + topShiftPx
+        val desiredMainLeftPx = screenWidth / 2f + effectiveXOffset * density - mainWidthPx / 2f
+        val minMainLeftPx = edgePaddingPx
+        val maxMainLeftPx = (screenWidth - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx)
         val mainLeftPx = desiredMainLeftPx.coerceIn(minMainLeftPx, maxMainLeftPx)
-        val groupStartPx = if (isCircleLeft && isSplitMode) mainLeftPx - compactGapPx - circleSizePx else mainLeftPx
-        val groupEndPx = if (!isCircleLeft && isSplitMode) mainLeftPx + mainWidthPx + compactGapPx + circleSizePx else mainLeftPx + mainWidthPx
+        val groupStartPx = mainLeftPx
+        val groupEndPx = mainLeftPx + mainWidthPx
         return CollapsedGroupTouch(
             rect = android.graphics.Rect(
                 (groupStartPx - touchPaddingXPx).toInt().coerceAtLeast(0),
@@ -1604,22 +1603,25 @@ class SmartIslandOverlayService : AccessibilityService() {
             view.visibility = targetVisibility
         }
 
-        val isSplitMode = !isStatic && com.agupta07505.smartisland.model.hasSecondaryCutout(
-            com.agupta07505.smartisland.model.cutoutCardCount(
-                viewModel.visibleNotifications.value, viewModel.expanded.value,
-                viewModel.selectedIndex.value
-            ),
-            settings.enableNotchMode
-        )
-        val isCircleLeft = (settings.circlePosition == SmartIslandSettings.CIRCLE_POSITION_LEFT)
-        val mainWidthPx = settings.width * density
+        val isSplitMode = false
+        val cutout = detectedCutout()
+        val followsHardwareCutout = cutout.hasHardwareCutout && !isLandscape
+        val effectiveXOffset = when {
+            isLandscape -> 0f
+            followsHardwareCutout -> cutout.xOffsetDp
+            else -> settings.xOffset
+        }
+        val effectiveYOffset = if (followsHardwareCutout) cutout.yOffsetDp else settings.yOffset
+        val isCircleLeft = !followsHardwareCutout && settings.circlePosition == SmartIslandSettings.CIRCLE_POSITION_LEFT
+        val mainWidthPx = com.agupta07505.smartisland.ui.ISLAND_CAPSULE_WIDTH_DP
+            .coerceAtMost(screenWidthPx / density) * density
         val circleSizePx = com.agupta07505.smartisland.data.collapsedCompanionSizeDp(settings) * density
         val compactGapPx = 8f * density
         // Landscape: the cutout may touch the screen edge, the camera sits right at it.
         val edgePaddingPx = if (isLandscape && !settings.enableNotchMode) 0f else 8f * density
         val groupWidthPx = mainWidthPx + if (isSplitMode) compactGapPx + circleSizePx else 0f
         
-        val desiredMainLeftPx = screenWidthPx / 2f + settings.xOffset * density - mainWidthPx / 2f
+        val desiredMainLeftPx = screenWidthPx / 2f + effectiveXOffset * density - mainWidthPx / 2f
         val (minMainLeftPx, maxMainLeftPx) = when {
             !isSplitMode -> edgePaddingPx to (screenWidthPx - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx)
             isCircleLeft -> (edgePaddingPx + circleSizePx + compactGapPx) to (screenWidthPx - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx + circleSizePx + compactGapPx)
@@ -1635,7 +1637,7 @@ class SmartIslandOverlayService : AccessibilityService() {
         // inside it (see collapsedTopShiftDp), so the expanded island never inherits a
         // mid-screen camera offset.
         val topShiftDp = com.agupta07505.smartisland.ui.collapsedTopShiftDp(
-            isLandscape, settings.enableNotchMode, settings.yOffset
+            isLandscape, settings.enableNotchMode || followsHardwareCutout, effectiveYOffset
         )
         val dotRect = idleDotRectPx(
             settings, visibleCount > 0 || viewModel.landscapeWidgetPill.value, groupStartPx, groupEndPx,
@@ -1679,7 +1681,7 @@ class SmartIslandOverlayService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
 
         val currentX = if (fullWindow || isTouchableRegionSupported.value) 0 else windowXPx
-        val currentY = if (settings.enableNotchMode || isLandscape) 0 else settings.yOffset.dpToPx()
+        val currentY = if (settings.enableNotchMode || followsHardwareCutout || isLandscape) 0 else effectiveYOffset.dpToPx()
         val currentSoftInputMode = if (isInput) {
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
@@ -1742,39 +1744,17 @@ class SmartIslandOverlayService : AccessibilityService() {
         val screenWidthPx = resources.displayMetrics.widthPixels.toFloat()
         val isLandscapeNow = resources.configuration.orientation ==
             android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val topShiftDp = com.agupta07505.smartisland.ui.collapsedTopShiftDp(
-            isLandscapeNow, settings.enableNotchMode, settings.yOffset
-        )
-        val isSplitMode = ::viewModel.isInitialized && com.agupta07505.smartisland.model.hasSecondaryCutout(
-            com.agupta07505.smartisland.model.cutoutCardCount(
-                viewModel.visibleNotifications.value, viewModel.expanded.value,
-                viewModel.selectedIndex.value
-            ),
-            settings.enableNotchMode
-        )
-        val isCircleLeft = (settings.circlePosition == SmartIslandSettings.CIRCLE_POSITION_LEFT)
-        val mainWidthPx = settings.width * density
-        val circleSizePx = com.agupta07505.smartisland.data.collapsedCompanionSizeDp(settings) * density
-        val compactGapPx = 8f * density
-        val edgePaddingPx = 8f * density
-        val groupWidthPx = mainWidthPx + if (isSplitMode) compactGapPx + circleSizePx else 0f
-        
-        val desiredMainLeftPx = screenWidthPx / 2f + settings.xOffset * density - mainWidthPx / 2f
-        val (minMainLeftPx, maxMainLeftPx) = when {
-            !isSplitMode -> edgePaddingPx to (screenWidthPx - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx)
-            isCircleLeft -> (edgePaddingPx + circleSizePx + compactGapPx) to (screenWidthPx - edgePaddingPx - mainWidthPx).coerceAtLeast(edgePaddingPx + circleSizePx + compactGapPx)
-            else -> edgePaddingPx to (screenWidthPx - edgePaddingPx - groupWidthPx).coerceAtLeast(edgePaddingPx)
-        }
-        val mainLeftPx = desiredMainLeftPx.coerceIn(minMainLeftPx, maxMainLeftPx)
-        val groupStartPx = if (isCircleLeft && isSplitMode) mainLeftPx - compactGapPx - circleSizePx else mainLeftPx
-        val groupEndPx = if (!isCircleLeft && isSplitMode) mainLeftPx + mainWidthPx + compactGapPx + circleSizePx else mainLeftPx + mainWidthPx
-        val groupCenterPx = (groupStartPx + groupEndPx) / 2f
+        val cutout = detectedCutout()
+        val followsHardwareCutout = cutout.hasHardwareCutout && !isLandscapeNow
+        val effectiveYOffset = if (followsHardwareCutout) cutout.yOffsetDp else settings.yOffset
+        val group = collapsedGroupTouchRect(settings, isLandscapeNow)
+        val groupCenterPx = (group.startPx + group.endPx) / 2f
         val windowXPx = (groupCenterPx - screenWidthPx / 2f).toInt()
         
         val w = if (isTouchableRegionSupported.value) {
             WindowManager.LayoutParams.MATCH_PARENT
         } else {
-            (groupWidthPx + 32f * density).toInt()
+            (group.endPx - group.startPx + 32f * density).toInt()
         }
         val currentFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -1784,14 +1764,14 @@ class SmartIslandOverlayService : AccessibilityService() {
 
         return WindowManager.LayoutParams(
             w,
-            ((settings.height + 16f + topShiftDp) * density).toInt(),
+            group.heightPx.toInt(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             currentFlags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = if (isTouchableRegionSupported.value) 0 else windowXPx
-            y = if (settings.enableNotchMode || isLandscapeNow) 0 else settings.yOffset.dpToPx()
+            y = if (settings.enableNotchMode || followsHardwareCutout || isLandscapeNow) 0 else effectiveYOffset.dpToPx()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }

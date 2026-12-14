@@ -259,6 +259,10 @@ fun GesturesSection(
         NewUserTourCard(onStart = { showTour = true })
 
         if (repository != null) {
+            // The guide's navigation lives in its own settings flow (IslandNavSettings), not in SmartIslandSettings.
+            val nav by repository.navSettings.collectAsState(
+                initial = com.agupta07505.smartisland.data.IslandNavSettings.Default
+            )
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(16.dp),
@@ -266,7 +270,11 @@ fun GesturesSection(
                 modifier = Modifier.fillMaxWidth(),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
-                GestureSensitivityRow(settings = settings, repository = repository)
+                Column {
+                    GestureSensitivityRow(settings = settings, repository = repository)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    GuideGesturesRow(nav = nav, repository = repository)
+                }
             }
 
             GestureDiagnosticsCard(settings.gestureSensitivity)

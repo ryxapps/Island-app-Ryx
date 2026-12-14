@@ -95,6 +95,13 @@ class IslandViewModel(
         initialValue = SmartIslandSettings.Default
     )
 
+    /** The island navigation and reminder settings (their own store, see IslandNavSettings). */
+    val navSettings: StateFlow<com.agupta07505.smartisland.data.IslandNavSettings> = settingsRepo.navSettings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = com.agupta07505.smartisland.data.IslandNavSettings.Default
+    )
+
     val notifications = notificationRepo.notifications
     val foregroundPackage = MutableStateFlow<String?>(null)
     val foregroundIsGame = MutableStateFlow(false)
@@ -233,12 +240,13 @@ class IslandViewModel(
         // The waits are plain wall-clock time, so the system animator scale is applied here (once). Animations off: scale 0,
         // no waits, everything happens at once.
         val scale = com.agupta07505.smartisland.util.SystemAnimScale.timeScale()
-        val step1Ms = if (wasExpanded) (plan.step1Ms * scale).toLong() else 0L
+        // The save-circle merge is part of putting cards away in either state. Expanded islands also collapse during
+        // step 1; an already-collapsed island still plays the same circle-to-pill merge before step 2 removes the pill.
+        val step1Ms = (plan.step1Ms * scale).toLong()
         val step2Ms = (plan.step2Ms * scale).toLong()
         holdIdleTapActive(plan.totalMs.toLong())
         idleTapJob?.cancel()
-        // The flag goes up BEFORE the island collapses, so the overlay sees it on the very frame the collapse starts
-        // and picks the idle-circle close spring for it.
+        // Raise the save-animation flag before collapsing so the overlay can draw the circle merge on the first frame.
         if (step1Ms > 0L) idleClosing.value = true
         if (wasExpanded) collapse()
         idleTapJob = viewModelScope.launch {
@@ -332,7 +340,8 @@ class IslandViewModel(
         if (settings.value.idleTimeoutMs >= SmartIslandSettings.IDLE_TIMEOUT_NEVER_MS) return
         emptyPillJob = viewModelScope.launch {
             delay(settings.value.idleTimeoutMs.toLong() + IDLE_TIMER_EXTRA_MS)
-            _emptyPillShown.value = false
+            // The idle timeout closes the empty pill with the same save-circle sequence as a tap does.
+            closeEmptyPillWithLead()
         }
     }
 
@@ -342,7 +351,45 @@ class IslandViewModel(
 
     private fun hideEmptyPill() {
         emptyPillJob?.cancel()
-        _emptyPillShown.value = false
+        closeEmptyPillWithLead()
+    }
+
+    /**
+     * The empty pill (no active activities) leaves with the same two-step save animation as putting cards away: the
+     * cutout merges into the save circle (step 1), then the pill slides out on the sequence's own spring (step 2).
+     * With system animations off there are no waits and the pill is gone at once.
+     */
+    private fun closeEmptyPillWithLead() {
+        if (!_emptyPillShown.value) return
+        val plan = com.agupta07505.smartisland.model.IdleCloseSequence.plan(openingSpeed())
+        val scale = com.agupta07505.smartisland.util.SystemAnimScale.timeScale()
+        val step1Ms = (plan.step1Ms * scale).toLong()
+        val step2Ms = (plan.step2Ms * scale).toLong()
+        if (step1Ms <= 0L && step2Ms <= 0L) {
+            _emptyPillShown.value = false
+            return
+        }
+        holdIdleTapActive(plan.totalMs.toLong())
+        idleTapJob?.cancel()
+        // The flag goes up first so the overlay draws the circle merge on the first frame.
+        if (step1Ms > 0L) idleClosing.value = true
+        idleTapJob = viewModelScope.launch {
+            val self = this.coroutineContext[Job]
+            try {
+                if (step1Ms > 0L) delay(step1Ms)
+                // A card arrived during step 1: the pill is needed again, nothing is closed.
+                if (visibleNotifications.value.isNotEmpty()) return@launch
+                idleLeaving.value = true
+                _emptyPillShown.value = false
+                idleClosing.value = false
+                delay(step2Ms + IDLE_TAP_ACTIVE_MARGIN_MS)
+            } finally {
+                if (idleTapJob === self || idleTapJob == null) {
+                    idleClosing.value = false
+                    idleLeaving.value = false
+                }
+            }
+        }
     }
 
     private val _tickHold = MutableStateFlow(false)
@@ -954,13 +1001,17 @@ class IslandViewModel(
                         val card = visible[index]
                         val cfg = settings.value
                         val event = IslandEvent.forNotification(card)
-                        val eventMayAutoExpand = event == null || !event.canSwitchAutoExpand || cfg.isEventAutoExpand(event.id)
+                        val hyperOsPriorityNotification = cfg.hyperOsIslandStyle &&
+                            card.mode == IslandMode.Notification && card.packageName in cfg.priorityNotificationApps
+                        val eventMayAutoExpand = hyperOsPriorityNotification || event == null ||
+                            !event.canSwitchAutoExpand || cfg.isEventAutoExpand(event.id)
                         val pendingNotificationCount = visible.count { it.mode == IslandMode.Notification }
                         val hyperOsCompactEvent = cfg.hyperOsIslandStyle &&
                             (card.mode == IslandMode.Battery || card.mode == IslandMode.Bluetooth ||
                                 card.mode == IslandMode.Flashlight)
                         val hyperOsCompactMessage = cfg.hyperOsIslandStyle &&
                             cfg.hyperOsMessagingExpansion == "capsule" && card.mode == IslandMode.Notification &&
+                            !hyperOsPriorityNotification &&
                             pendingNotificationCount <= 1 &&
                             (card.isMessaging || card.category == "msg" ||
                                 card.packageName in com.agupta07505.smartisland.model.NotificationCounts.KNOWN_CHAT_PACKAGES)
@@ -969,7 +1020,7 @@ class IslandViewModel(
                         val hyperOsIslandActivity = cfg.hyperOsIslandStyle &&
                             (event?.group == "Activities" || event?.group == "Power" || card.mode == IslandMode.Hotspot)
                         if (!hyperOsIslandActivity && !hyperOsCompactEvent && !hyperOsCompactMessage && eventMayAutoExpand &&
-                            AppEventRules.mayAutoExpand(
+                            (hyperOsPriorityNotification || AppEventRules.mayAutoExpand(
                                 globalAutoExpand = cfg.autoExpandOnNotification,
                                 noAutoExpandPackages = cfg.noAutoExpandPackages,
                                 autoExpandPackages = cfg.autoExpandPackages,
@@ -977,7 +1028,7 @@ class IslandViewModel(
                                 packageName = card.packageName,
                                 mode = card.mode,
                                 isLoud = card.isLoud
-                            )
+                            ))
                         ) {
                             if (widgetIslandHolds()) {
                                 if (com.agupta07505.smartisland.model.cardClosesWidgetIsland(card.mode)) deferredExpandKey = key
@@ -1272,7 +1323,7 @@ class IslandViewModel(
      * stays [OUTSIDE_CLOSE_DELAY_MS] longer so the event can still be seen.
      */
     fun collapseAfterOutsideTouch() {
-        if (!autoExpanded.value || outsideCloseJob?.isActive == true) return
+        if (!autoExpanded.value || outsideCloseJob?.isActive == true || stickyHoldsNow()) return
         outsideCloseJob = viewModelScope.launch {
             delay(OUTSIDE_CLOSE_DELAY_MS)
             outsideCloseJob = null
@@ -1298,10 +1349,25 @@ class IslandViewModel(
 
     private var lastToggleTimeMs = 0L
 
+    /**
+     * "Keep island expanded": an open notification card stays open (no auto-collapse, no outside-touch close) until the
+     * user taps. That tap folds the island into the idle circle with the save animation (see [putAwayAllWithLead]),
+     * and a tap on the circle brings the card back.
+     */
+    private fun stickyHoldsNow(): Boolean =
+        settings.value.stickyIsland &&
+            visibleNotifications.value.getOrNull(selectedIndex.value)?.mode == IslandMode.Notification
+
     fun toggleExpanded() {
         val now = System.currentTimeMillis()
         if (now - lastToggleTimeMs < 350L) return
         lastToggleTimeMs = now
+        if (expanded.value && stickyHoldsNow()) {
+            keepEmptyPillAfterLauncher()
+            appsLauncherOpen.value = false
+            putAwayAllWithLead()
+            return
+        }
         // Opening is refused for apps that never expand; closing is always allowed.
         if (!expanded.value && !currentCardMayExpand()) return
         if (!expanded.value && (exemptionNow() != ExemptMode.None || widgetIslandHolds())) return
@@ -1331,7 +1397,11 @@ class IslandViewModel(
 
     private fun autoCollapseBlocked(): Boolean =
         isInputActive.value || autoCollapsePaused.value || siblingPickerOpen.value || autoCollapseHeld.value || appsLauncherOpen.value ||
+            stickyHoldsNow() ||
             navigationOpenedByUser() ||
+            // An app set to keep its card open holds the island: the timer may run out, it must not close.
+            (visibleNotifications.value.getOrNull(selectedIndex.value)?.packageName
+                ?.let { it in navSettings.value.keepExpandedPackages } == true) ||
             cardDepthNow() != com.agupta07505.smartisland.model.CardDepth.First ||
             cardDepth.value != com.agupta07505.smartisland.model.CardDepth.First
 

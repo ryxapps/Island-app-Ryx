@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.agupta07505.smartisland.data.SmartIslandSettings
 import com.agupta07505.smartisland.ui.expanded.IslandPalette
 import com.agupta07505.smartisland.ui.expanded.expandedGradientBrush
+import com.agupta07505.smartisland.ui.glass.islandGlassStyle
 
 /**
  * The visible island shell: animated size, the finger-follow and merge swell transform, shadow, clip, the
@@ -175,14 +176,26 @@ internal fun Modifier.islandPillSurface(
         .islandShellSurface(
             radius = { layout.safeRadius },
             squareTop = squareTop,
-            brush = expandedGradientBrush(settings, palette)?.takeIf { cb.currentExpanded },
-            color = layout.pillBackgroundColor,
+            // Liquid Glass paints its own tint (see islandLiquidGlass): the shell behind it stays clear, so the screen
+            // behind the floating island is what shows through the pane.
+            brush = expandedGradientBrush(settings, palette)?.takeIf { cb.currentExpanded && !settings.islandGlassEnabled },
+            color = if (settings.islandGlassEnabled) androidx.compose.ui.graphics.Color.Transparent else layout.pillBackgroundColor,
             // Light look: the shell eases from the pill colour to the pale surface as the island opens (and back on collapse).
-            expandedColor = if (palette.isLight) palette.surface else null,
+            expandedColor = if (palette.isLight && !settings.islandGlassEnabled) palette.surface else null,
             expandedFraction = { layout.expandProgress },
             // The cards do not slide under the finger (the island leans with them inside it) and the two cards of a
             // swap are one card apart, so there is no strip of bare shell to cover: the shell keeps its own opacity.
             alpha = { shellOpacity() * layout.singleSurfaceAlpha }
+        )
+        .then(
+            if (settings.islandGlassEnabled) Modifier.islandLiquidGlass(
+                shape = { islandShellShape(layout.safeRadius.toPx(), squareTop) },
+                dark = !palette.isLight,
+                style = islandGlassStyle(settings.hyperOsGlassStyle),
+                amount = settings.hyperOsGlassAmount,
+                surfaceAlpha = shellOpacity(),
+                expandedFraction = { layout.expandProgress }
+            ) else Modifier
         )
         .lockCueOutline(
             shape = { islandShellShape(layout.safeRadius.toPx(), squareTop) },

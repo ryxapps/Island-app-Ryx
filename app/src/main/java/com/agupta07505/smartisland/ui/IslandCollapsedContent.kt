@@ -22,6 +22,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -72,16 +74,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.agupta07505.smartisland.model.IslandMode
 import com.agupta07505.smartisland.model.IslandNotification
 import com.agupta07505.smartisland.data.SmartIslandSettings
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import com.agupta07505.smartisland.ui.expanded.LocalIslandPalette
+import androidx.core.graphics.drawable.toBitmap
+
+@Composable
+private fun capsuleReadableColor(settings: SmartIslandSettings, eventColor: Color): Color =
+    if (settings.hyperOsIslandStyle) LocalIslandPalette.current.text else eventColor
 
 @Composable
 fun IslandCollapsedContent(
@@ -89,6 +98,8 @@ fun IslandCollapsedContent(
     notification: IslandNotification?,
     collapsedAlpha: Float,
     settings: SmartIslandSettings,
+    notificationCount: Int = 1,
+    appNotifications: List<IslandNotification> = emptyList(),
     modifier: Modifier = Modifier,
     /** The idle widget to draw while no card is on the island (mode Empty); null = nothing. See ui/IdleWidgets.kt. */
     idleWidget: IdleWidgetFrame? = null
@@ -125,7 +136,7 @@ fun IslandCollapsedContent(
                         Icon(
                             Icons.Rounded.Call,
                             contentDescription = null,
-                            tint = Color(settings.callColor),
+                            tint = capsuleReadableColor(settings, Color(settings.callColor)),
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -179,13 +190,13 @@ fun IslandCollapsedContent(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(connectionAccent.copy(alpha = 0.2f)),
+                            .background(capsuleReadableColor(settings, connectionAccent).copy(alpha = 0.2f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             com.agupta07505.smartisland.ui.expanded.connectivityLeadingIcon(notification?.category),
                             contentDescription = "Connection",
-                            tint = connectionAccent,
+                            tint = capsuleReadableColor(settings, connectionAccent),
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -195,13 +206,13 @@ fun IslandCollapsedContent(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(Color(settings.flashlightColor).copy(alpha = 0.25f)),
+                            .background(capsuleReadableColor(settings, Color(settings.flashlightColor)).copy(alpha = 0.2f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.FlashlightOn,
                             contentDescription = "Flashlight",
-                            tint = Color(settings.flashlightColor),
+                            tint = capsuleReadableColor(settings, Color(settings.flashlightColor)),
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -225,7 +236,7 @@ fun IslandCollapsedContent(
         Row(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = RIGHT_SLOT_PADDING_END_DP.dp)
+                .padding(end = (RIGHT_SLOT_PADDING_END_DP + if (notificationCount > 1) 60 else 0).dp)
                 .graphicsLayer {
                     translationX = translationXRight
                 },
@@ -245,19 +256,19 @@ fun IslandCollapsedContent(
                     if (notification?.isCallRinging == true || notification?.isCallConnecting == true) {
                         Text(
                             text = notification?.callStatusText?.takeIf { it.isNotBlank() } ?: "Ringing...",
-                            color = Color(settings.callColor),
+                            color = capsuleReadableColor(settings, Color(settings.callColor)),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     } else {
                         val time = notification?.timeMillis ?: System.currentTimeMillis()
-                        CallTimer(postTimeMillis = time, color = Color(settings.callColor))
+                        CallTimer(postTimeMillis = time, color = capsuleReadableColor(settings, Color(settings.callColor)))
                     }
                 }
                 IslandMode.Music -> {
                     AudioVisualizer(
                         isPlaying = notification?.mediaIsPlaying == true,
-                        color = Color(settings.musicVisualizerColor)
+                        color = capsuleReadableColor(settings, Color(settings.musicVisualizerColor))
                     )
                 }
                 IslandMode.Battery -> {
@@ -272,7 +283,7 @@ fun IslandCollapsedContent(
                     )
                     Text(
                         text = pctText,
-                        color = textColor,
+                        color = capsuleReadableColor(settings, textColor),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -295,23 +306,44 @@ fun IslandCollapsedContent(
                 IslandMode.Flashlight -> {
                     Text(
                         text = "ON",
-                        color = Color(0xFFFACC15),
+                        color = capsuleReadableColor(settings, Color(0xFFFACC15)),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 IslandMode.ScreenRecording, IslandMode.AudioRecording -> {
-                    RecordingTimerText(notification = notification, color = Color(settings.screenRecordingColor))
+                    RecordingTimerText(notification = notification, color = capsuleReadableColor(settings, Color(settings.screenRecordingColor)))
                 }
                 IslandMode.Timer -> {
-                    TimerCountdown(notification = notification, color = Color(settings.timerColor))
+                    TimerCountdown(notification = notification, color = capsuleReadableColor(settings, Color(settings.timerColor)))
                 }
                 IslandMode.Stopwatch -> {
-                    StopwatchTimer(notification = notification, color = Color(settings.stopwatchColor))
+                    StopwatchTimer(notification = notification, color = capsuleReadableColor(settings, Color(settings.stopwatchColor)))
                 }
                 IslandMode.Empty -> IdleWidgetSlot(idleWidget, right = true)
             }
         }
+        }
+
+        if (notificationCount > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = RIGHT_SLOT_PADDING_END_DP.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xF22A2A2E))
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AppNotificationIconStack(appNotifications)
+                Text(
+                    text = if (notificationCount > 99) "99+" else notificationCount.toString(),
+                    color = capsuleReadableColor(settings, Color.White),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         // The small idle circle has no two sides: its one value sits in the middle.
@@ -322,19 +354,62 @@ fun IslandCollapsedContent(
 }
 
 @Composable
+private fun AppNotificationIconStack(notifications: List<IslandNotification>) {
+    val context = LocalContext.current
+    val icons = notifications.distinctBy { it.packageName }.take(2)
+    val iconStep = 13.dp
+    val iconSize = 17.dp
+    val width = if (icons.isEmpty()) iconSize else iconSize + iconStep * (icons.size - 1)
+    Box(modifier = Modifier.width(width).height(19.dp)) {
+        icons.forEachIndexed { index, item ->
+            val bitmap = remember(context, item.packageName, item.icon, item.largeIcon) {
+                item.icon ?: runCatching {
+                    context.packageManager.getApplicationIcon(item.packageName).toBitmap(width = 48, height = 48)
+                }.getOrNull() ?: item.largeIcon
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = iconStep * index)
+                    .size(iconSize)
+                    .clip(CircleShape)
+                    .background(Color(0xFF565656), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.82f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = item.appName,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    )
+                } else {
+                    Text(
+                        text = item.appName.firstOrNull()?.uppercase() ?: "?",
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun HotspotCollapsedGlyph(notification: IslandNotification?, settings: SmartIslandSettings = SmartIslandSettings.Default) {
     val hotspotColor = Color(settings.hotspotColor)
+    val glyphColor = capsuleReadableColor(settings, hotspotColor)
     Box(
         modifier = Modifier
             .size(22.dp)
             .clip(CircleShape)
-            .background(hotspotColor.copy(alpha = 0.2f)),
+            .background(glyphColor.copy(alpha = 0.2f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Rounded.WifiTethering,
             contentDescription = "Hotspot",
-            tint = hotspotColor,
+            tint = glyphColor,
             modifier = Modifier.size(15.dp)
         )
     }
@@ -348,7 +423,7 @@ private fun HotspotCollapsedRight(notification: IslandNotification?, settings: S
 
     Text(
         text = countText,
-        color = Color(settings.hotspotColor),
+        color = capsuleReadableColor(settings, Color(settings.hotspotColor)),
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold
     )
@@ -361,7 +436,7 @@ internal fun BatteryCollapsedGlyph(notification: IslandNotification?, settings: 
     BatteryCutoutBadge(
         visual = visual,
         progress = (pct / 100f).coerceIn(0f, 1f),
-        color = batteryVisualColor(visual, Color(settings.batteryColor)),
+        color = capsuleReadableColor(settings, batteryVisualColor(visual, Color(settings.batteryColor))),
         boxSize = 24.dp
     )
 }
@@ -499,7 +574,7 @@ internal fun LiveActivityCollapsedGlyph(notification: IslandNotification?, setti
     ) {
         SmoothCircularRingProgress(
             progress = progress,
-            color = brandColor,
+            color = capsuleReadableColor(settings, brandColor),
             strokeWidthDp = 4.8f,
             modifier = Modifier.size(24.dp)
         )
@@ -580,7 +655,7 @@ private fun LiveActivityCollapsedRight(notification: IslandNotification?, settin
 
     Text(
         text = etaText,
-        color = brandColor,
+        color = capsuleReadableColor(settings, brandColor),
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold
     )
@@ -588,7 +663,7 @@ private fun LiveActivityCollapsedRight(notification: IslandNotification?, settin
 
 @Composable
 internal fun NavigationCollapsedGlyph(notification: IslandNotification?, settings: SmartIslandSettings = SmartIslandSettings.Default) {
-    val navColor = Color(settings.liveActivityColor)
+    val navColor = capsuleReadableColor(settings, Color(settings.liveActivityColor))
     val turnDirection = remember(notification) {
         val title = notification?.title.orEmpty()
         val text = notification?.text.orEmpty()
@@ -636,7 +711,7 @@ private fun NavigationCollapsedRight(notification: IslandNotification?, settings
 
     Text(
         text = distanceText,
-        color = Color(settings.liveActivityColor),
+        color = capsuleReadableColor(settings, Color(settings.liveActivityColor)),
         fontSize = 11.sp,
         fontWeight = FontWeight.Bold
     )
@@ -707,7 +782,7 @@ private fun DownloadUploadCollapsedRight(
     settings: SmartIslandSettings = SmartIslandSettings.Default
 ) {
     val isUpload = notification?.transferKind?.pointsUp == true
-    val accentColor = Color(settings.transferColor)
+    val accentColor = capsuleReadableColor(settings, Color(settings.transferColor))
 
     val progress = remember(notification) {
         if (notification != null && notification.progressMax > 0) {
@@ -1192,7 +1267,10 @@ fun BluetoothCollapsedRight(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    val batteryColor = if (batteryLevel <= 20) Color(0xFFEF4444) else Color(0xFF10B981)
+                    val batteryColor = capsuleReadableColor(
+                        settings,
+                        if (batteryLevel <= 20) Color(0xFFEF4444) else Color(0xFF10B981)
+                    )
                     val batteryIcon = when {
                         batteryLevel >= 80 -> Icons.Rounded.BatteryFull
                         batteryLevel >= 40 -> Icons.Rounded.Battery5Bar
@@ -1223,7 +1301,7 @@ fun BluetoothCollapsedRight(
                     Icon(
                         imageVector = Icons.Rounded.Headphones,
                         contentDescription = "Earbuds",
-                        tint = Color(settings.bluetoothColor),
+                        tint = capsuleReadableColor(settings, Color(settings.bluetoothColor)),
                         modifier = Modifier.size(13.dp)
                     )
                 }

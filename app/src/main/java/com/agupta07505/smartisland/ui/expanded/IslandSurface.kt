@@ -19,6 +19,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.agupta07505.smartisland.data.SmartIslandSettings
 
+
+import com.agupta07505.smartisland.ui.islandLiquidGlass
+import com.agupta07505.smartisland.ui.islandGlassEnabled
+import com.agupta07505.smartisland.ui.glass.islandGlassStyle
+
 /** Corner radius of an expanded island (the overlay animates its single island to the same value). */
 internal val SPLIT_ISLAND_CORNER = 34.dp
 
@@ -95,12 +100,29 @@ internal fun Modifier.islandSurface(
     } else {
         this
     }
-    val brush = expandedGradientBrush(settings, palette)
-    val surfaceColor = expandedSurfaceColor(settings, palette)
+
+    val glassEnabled = settings.islandGlassEnabled
+    // Liquid Glass paints its own tint: the shell behind it stays clear, so the screen behind shows through the pane.
+    val brush = if (glassEnabled) null else expandedGradientBrush(settings, palette)
+    val surfaceColor = if (glassEnabled) Color.Transparent else expandedSurfaceColor(settings, palette)
+
     return shadowed
         .clip(shape)
         .then(
             if (brush != null) Modifier.background(brush, shape, alpha)
             else Modifier.background(surfaceColor.copy(alpha = alpha))
+        )
+        .then(
+            when {
+                glassEnabled -> Modifier.islandLiquidGlass(
+                    shape = { shape },
+                    dark = !palette.isLight,
+                    style = islandGlassStyle(settings.hyperOsGlassStyle),
+                    amount = settings.hyperOsGlassAmount,
+                    surfaceAlpha = alpha,
+                    expandedFraction = { 1f }
+                )
+                else -> Modifier
+            }
         )
 }
